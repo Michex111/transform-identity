@@ -383,3 +383,17 @@ async def revoke_token(...) -> None
 ```
 
 The OIDC router and the hosted pages are the only callers.
+
+### `transform_identity.services.refresh_tokens` (owned by `identity-auth`, used by OIDC)
+
+```python
+async def issue_refresh_token(db, *, user: UserModel, client_id: str, scopes: str,
+                              resource: str | None = None,
+                              family_id: str | None = None) -> str
+async def rotate_refresh_token(db, raw_token: str, *, client_id: str) -> tuple[OAuthTokenModel, str]
+async def revoke_refresh_token(db, raw_token: str) -> None
+```
+
+Refresh tokens are opaque, stored only as SHA-256 digests in `oauth_tokens` (`kind="refresh"`),
+rotate on every use, and reuse of a rotated token revokes the whole family. `rotate_refresh_token`
+raises `InvalidTokenError` for unknown/expired/reused values.
