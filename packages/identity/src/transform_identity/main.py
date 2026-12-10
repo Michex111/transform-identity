@@ -6,20 +6,24 @@ import logging
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, Request
+from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, Response
 from prometheus_client import CONTENT_TYPE_LATEST, generate_latest
 from sqlalchemy import text
+from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from transform_identity.api.routers import (
     api_keys,
     connected_apps,
+    consent_api,
     internal,
     oidc,
     pages,
     users,
     well_known,
 )
+from transform_identity.api.validation_errors import validation_error_detail
 from transform_identity.config import get_settings
 from transform_identity.db import session_scope
 from transform_identity.migrations_runner import initialize_database
@@ -62,6 +66,39 @@ app.add_middleware(
 )
 
 
+@app.exception_handler(RequestValidationError)
+async def validation_error(_: Request, exc: RequestValidationError) -> JSONResponse:
+    """Human-readable field messages, without echoing submitted values.
+
+    Pydantic's raw records put the submitted value in ``input`` (so a rejected
+    password appears in the response) and say things like "String should have at
+    least 3 characters". The rewritten detail names the field and drops the
+    echo.
+    """
+    return JSONResponse(status_code=422, content={"detail": validation_error_detail(exc)})
+
+
+@app.exception_handler(StarletteHTTPException)
+async def http_error(request: Request, exc: StarletteHTTPException) -> JSONResponse:
+    """Keep HTTP errors JSON, matching the compatibility error shape.
+
+    OAuth and discovery endpoints have their own protocol error shape and their
+    handlers return it directly; this only normalises a bare 404/405 whose
+    detail is a string.
+    """
+    detail = exc.detail
+    if isinstance(detail, str) and not (
+        request.url.path.startswith("/oauth/")
+        or request.url.path.startswith("/.well-known/")
+    ):
+        detail = {"code": "HTTP_ERROR", "message": detail}
+    return JSONResponse(
+        status_code=exc.status_code,
+        content={"detail": detail},
+        headers=dict(exc.headers or {}),
+    )
+
+
 @app.exception_handler(Exception)
 async def unhandled_exception(_: Request, exc: Exception) -> JSONResponse:
     logger.exception("Unhandled identity error", exc_info=exc)
@@ -79,6 +116,7 @@ app.include_router(well_known.router)
 app.include_router(pages.router)
 app.include_router(connected_apps.oauth_router)
 app.include_router(connected_apps.compat_router)
+app.include_router(consent_api.router)
 app.include_router(internal.router)
 
 

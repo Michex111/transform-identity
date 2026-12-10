@@ -150,6 +150,12 @@ These must keep their request/response shapes from `transform-api`.
 | POST | `/api/v1/api-keys` | `APIKeyCreateRequest` | `APIKeyCreateResponse` 201 |
 | GET | `/api/v1/api-keys` | Bearer | `APIKeyListResponse` |
 | DELETE | `/api/v1/api-keys/{key_id}` | Bearer | 204 |
+| GET | `/api/v1/user/profile` | Bearer | `UserResponse` |
+| GET/POST | `/api/v1/mcp/authorize` | Bearer | JSON consent contract |
+| GET | `/api/v1/oauth/connected-apps` | Bearer | `{apps:[...]}`, includes folder binding |
+| PATCH | `/api/v1/oauth/connected-apps/{grant_id}` | Bearer | optional `status`, `scopes`, `folder_access`, `folder_id`, `history_scope` |
+| DELETE | `/api/v1/oauth/connected-apps/{grant_id}` | Bearer | 204 |
+| GET/PATCH/DELETE | `/api/v1/mcp/connected-apps[...]` | Bearer | compatibility aliases |
 
 `UserResponse` fields: `id`, `username`, `email`, `is_active`, `created_at`, `email_verified`,
 `first_name`, `last_name`, `display_name`, `initials`, `avatar_url`, `phone_number`,
@@ -222,8 +228,16 @@ Protected by `X-Internal-Token: <INTERNAL_TOKEN>`; never routed by the gateway.
 | --- | --- | --- |
 | POST | `/internal/accounts/{user_id}/purge` | Idempotently delete transform-owned rows and folder scopes for a user |
 | GET | `/internal/mcp/folders?user_id=...` | Folder options for the hosted consent screen |
+| GET | `/internal/mcp/grants/{grant_id}/folder-scope` | Read the stored folder/history binding |
 | PUT | `/internal/mcp/grants/{grant_id}/folder-scope` | Persist folder/history choice for a grant |
 | DELETE | `/internal/mcp/grants/{grant_id}` | Remove local folder scope on revocation |
+
+Identity-side endpoints consumed by resource services (also `X-Internal-Token`):
+
+| Method | Path | Purpose |
+| --- | --- | --- |
+| GET | `/internal/users/{user_id}/api-key-count` | Active key count for a dashboard |
+| POST | `/internal/grants/{grant_id}/status` | Pause/resume/revoke on behalf of a resource service |
 
 Responses are JSON; all operations must be idempotent.
 

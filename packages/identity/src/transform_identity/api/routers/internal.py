@@ -35,7 +35,7 @@ async def active_api_key_count(
             or_(APIKeyModel.expires_at.is_(None), APIKeyModel.expires_at > now),
         )
     )
-    return {"active": int(count or 0)}
+    return {"active": count or 0}
 
 
 class GrantStatusRequest(BaseModel):

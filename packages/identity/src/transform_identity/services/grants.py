@@ -66,7 +66,7 @@ async def get_grant_for_user(
 ) -> OAuthGrantModel | None:
     """A grant scoped to its owner; a foreign/guesed id is indistinguishable from missing."""
     grant = await get_grant(db, grant_id)
-    if grant is None or int(grant.user_id) != user_id:
+    if grant is None or grant.user_id != user_id:
         return None
     return grant
 

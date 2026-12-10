@@ -71,5 +71,15 @@ def hashes_match(candidate_hash: str, stored_hash: str) -> bool:
 
 
 def display_prefix(key_prefix: str | None) -> str:
-    """The value shown in the UI/API list response."""
-    return key_prefix or KEY_PREFIX
+    """The non-secret value shown in the UI/API list response.
+
+    New keys show their full ``tr_<8-char>`` prefix. Legacy rows (created before
+    prefixing) have none and display ``tr_``, which is what the old API always
+    returned — so a client that treats the field as an opaque label keeps
+    working either way.
+    """
+    if not key_prefix:
+        return f"{KEY_PREFIX}_"
+    if key_prefix == KEY_PREFIX:
+        return f"{KEY_PREFIX}_"
+    return key_prefix

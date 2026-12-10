@@ -611,6 +611,14 @@ async def introspect_token(
     if claims is not None:
         if await _is_access_token_revoked(db, token):
             return {"active": False}
+        # A pause/revoke is effective on the next introspection, not at token
+        # expiry: the access token stays cryptographically valid, but a grant
+        # that is no longer ACTIVE must not authorize anything.
+        grant_id = claims.get("grant_id")
+        if grant_id:
+            grant = await get_grant(db, str(grant_id))
+            if not await is_grant_active(grant):
+                return {"active": False}
         return {
             "active": True,
             "token_type": "Bearer",

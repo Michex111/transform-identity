@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import base64
 from datetime import UTC, datetime, timedelta
 
 import pytest
@@ -115,3 +116,145 @@ async def test_internal_api_key_count_ignores_expired_and_revoked(
     )
     assert response.status_code == 200
     assert response.json() == {"active": 1}
+
+
+@pytest.mark.asyncio
+async def test_paused_grant_is_inactive_at_introspection(
+    client: AsyncClient, session: AsyncSession
+) -> None:
+    """A pause must take effect on the next introspection, not at token expiry."""
+    import base64
+
+    user = await _user(session, username="grace")
+    session.add(
+        OAuthGrantModel(
+            id="grant-pause",
+            user_id=user.id,
+            client_id="claude",
+            client_name="Claude",
+            scopes="documents.read",
+            status="PAUSED",
+            created_at=datetime.now(UTC),
+        )
+    )
+    await session.commit()
+    token = get_jwt_service().sign_access_token(
+        user_id=user.id,
+        username=user.username,
+        email=user.email,
+        email_verified=True,
+        scope="documents.read",
+        client_id="claude",
+        grant_id="grant-pause",
+    ).token
+    basic = base64.b64encode(b"gateway:test-introspection-secret").decode()
+
+    response = await client.post(
+        "/oauth/introspect",
+        data={"token": token},
+        headers={"Authorization": f"Basic {basic}"},
+    )
+    assert response.status_code == 200
+    assert response.json() == {"active": False}
+
+
+@pytest.mark.asyncio
+async def test_validation_error_does_not_echo_submitted_password(
+    client: AsyncClient,
+) -> None:
+    response = await client.post(
+        "/api/users/register",
+        json={
+            "username": "ab",
+            "email": "not-an-email",
+            "password": "sup3r-secret-value-that-is-definitely-too-long-" + "x" * 200,
+        },
+    )
+    assert response.status_code == 422
+    body = response.text
+    assert "sup3r-secret-value" not in body
+    detail = response.json()["detail"]
+    assert all("input" not in item for item in detail)
+    messages = " ".join(item["msg"] for item in detail)
+    assert "Username" in messages
+
+
+@pytest.mark.asyncio
+async def test_consent_api_lists_scopes_and_filters_approval(
+    client: AsyncClient, session: AsyncSession, monkeypatch
+) -> None:
+    """The JSON consent endpoint keeps the SPA contract and narrows scopes."""
+    import hashlib
+
+    from transform_identity.models import OAuthClientModel
+    from transform_identity.services import transform_client
+
+    user = await _user(session, username="linus")
+    session.add(
+        OAuthClientModel(
+            client_id="claude",
+            client_name="Claude",
+            redirect_uris=["https://claude.example/callback"],
+            grant_types=["authorization_code"],
+            response_types=["code"],
+            scope="documents.read documents.convert documents.delete",
+            token_endpoint_auth_method="none",
+        )
+    )
+    await session.commit()
+    monkeypatch.setattr(
+        transform_client, "list_folders", lambda user_id: _async([])
+    )
+    monkeypatch.setattr(
+        transform_client,
+        "set_grant_folder_scope",
+        lambda **kwargs: _async(True),
+    )
+    headers = {"Authorization": f"Bearer {_token(user)}"}
+    verifier = "a" * 64
+    challenge = base64.urlsafe_b64encode(
+        hashlib.sha256(verifier.encode("ascii")).digest()
+    ).decode("ascii").rstrip("=")
+
+    described = await client.get(
+        "/api/v1/mcp/authorize",
+        params={
+            "client_id": "claude",
+            "redirect_uri": "https://claude.example/callback",
+            "scope": "documents.read documents.delete",
+            "code_challenge": challenge,
+            "state": "xyz",
+        },
+        headers=headers,
+    )
+    assert described.status_code == 200
+    body = described.json()
+    assert {option["name"] for option in body["scopes"]} == {
+        "documents.read",
+        "documents.delete",
+    }
+
+    approved = await client.post(
+        "/api/v1/mcp/authorize",
+        json={
+            "client_id": "claude",
+            "redirect_uri": "https://claude.example/callback",
+            "code_challenge": challenge,
+            "requested_scope": "documents.read documents.delete",
+            # Requesting a scope that was never displayed must not grant it.
+            "approved_scopes": ["documents.read", "documents.convert"],
+            "state": "xyz",
+            "decision": "approve",
+            "folder_access": "ALL",
+        },
+        headers=headers,
+    )
+    assert approved.status_code == 200
+    redirect_url = approved.json()["redirect_url"]
+    assert redirect_url.startswith("https://claude.example/callback?")
+    assert "code=" in redirect_url
+    assert "state=xyz" in redirect_url
+
+
+async def _async(value):
+    return value

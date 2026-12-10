@@ -45,6 +45,35 @@ async def list_folders(user_id: int) -> list[dict[str, Any]]:
     return [folder for folder in folders if isinstance(folder, dict)]
 
 
+async def get_grant_folder_scope(grant_id: str) -> dict[str, Any] | None:
+    """The folder/history binding transform stores for ``grant_id``.
+
+    ``None`` covers both "not bound" (404) and "transform is unavailable"; the
+    caller renders the conservative default, since an unbound grant denies
+    Drive access anyway.
+    """
+    settings = get_settings()
+    headers = _headers()
+    if headers is None:
+        return None
+    url = (
+        f"{settings.TRANSFORM_INTERNAL_BASE_URL.rstrip('/')}"
+        f"/internal/mcp/grants/{grant_id}/folder-scope"
+    )
+    try:
+        async with httpx.AsyncClient(timeout=5.0) as client:
+            response = await client.get(url, headers=headers)
+    except httpx.HTTPError:
+        return None
+    if response.status_code != 200:
+        return None
+    try:
+        payload = response.json()
+    except ValueError:
+        return None
+    return payload if isinstance(payload, dict) else None
+
+
 async def set_grant_folder_scope(
     *,
     grant_id: str,
