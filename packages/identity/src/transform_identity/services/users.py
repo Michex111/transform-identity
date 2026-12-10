@@ -9,7 +9,6 @@ from __future__ import annotations
 import logging
 from datetime import UTC, datetime
 
-import httpx
 from sqlalchemy import func, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -17,6 +16,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from transform_identity.config import Settings, get_settings
 from transform_identity.db import session_scope
 from transform_identity.models.user import UserModel
+from transform_identity.ports import ResourcePolicyError, ResourcePolicyPort
 from transform_identity.schemas.auth import TokenResponse, UserResponse
 from transform_identity.security.jwt import get_jwt_service
 from transform_identity.security.passwords import (
@@ -272,35 +272,32 @@ async def refresh_token_response(
 # ---------------------------------------------------------------------------
 
 
-async def request_account_purge(user_id: int, *, settings: Settings | None = None) -> None:
+async def request_account_purge(
+    user_id: int,
+    *,
+    settings: Settings | None = None,
+    resource_policy: ResourcePolicyPort | None = None,
+) -> None:
     """Ask the resource service to idempotently purge transform-owned rows.
 
     A missing ``INTERNAL_TOKEN`` is tolerated in development (the call is
     skipped with a warning) but is a hard failure in production. The token is
-    never logged.
+    never logged. The transport lives behind ``ResourcePolicyPort``.
     """
-    settings = settings or get_settings()
-    token = settings.INTERNAL_TOKEN
-    if token is None or not token.get_secret_value().strip():
-        if settings.is_production:
-            raise AccountPurgeError("INTERNAL_TOKEN is not configured")
-        logger.warning(
-            "INTERNAL_TOKEN unset; skipping transform account purge for user %s", user_id
-        )
-        return
+    if resource_policy is None:
+        if settings is not None:
+            from transform_identity.adapters.transform_http import TransformResourcePolicy
 
-    base = settings.TRANSFORM_INTERNAL_BASE_URL.rstrip("/")
-    url = f"{base}/internal/accounts/{user_id}/purge"
+            resource_policy = TransformResourcePolicy.from_settings(settings)
+        else:
+            from transform_identity.bootstrap import get_resource_policy
+
+            resource_policy = get_resource_policy()
+
     try:
-        async with httpx.AsyncClient(timeout=15.0) as client:
-            response = await client.post(
-                url, headers={"X-Internal-Token": token.get_secret_value()}
-            )
-    except httpx.HTTPError as exc:
-        raise AccountPurgeError("account purge request failed") from exc
-
-    if response.status_code >= 400:
-        raise AccountPurgeError(f"account purge returned HTTP {response.status_code}")
+        await resource_policy.purge_account(user_id)
+    except ResourcePolicyError as exc:
+        raise AccountPurgeError(str(exc)) from exc
 
 
 async def delete_user_account(
@@ -310,6 +307,7 @@ async def delete_user_account(
     password: str,
     confirm: str,
     settings: Settings | None = None,
+    resource_policy: ResourcePolicyPort | None = None,
 ) -> None:
     """Delete ``user`` after re-authenticating and purging resource data.
 
@@ -331,7 +329,9 @@ async def delete_user_account(
     user.deletion_requested_at = datetime.now(UTC)
     await db.commit()
 
-    await request_account_purge(user_id, settings=settings)
+    await request_account_purge(
+        user_id, settings=settings, resource_policy=resource_policy
+    )
 
     await db.delete(user)
     await db.commit()

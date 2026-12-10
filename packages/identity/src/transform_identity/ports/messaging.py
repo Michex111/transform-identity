@@ -1,4 +1,9 @@
-"""Email/SMS ports and message DTOs."""
+"""Messaging ports and message DTOs.
+
+The application services depend on these protocols, never on a concrete
+transport. Swapping SMTP for Resend or Twilio for another provider is an adapter
+change and does not touch the verification flows.
+"""
 
 from __future__ import annotations
 

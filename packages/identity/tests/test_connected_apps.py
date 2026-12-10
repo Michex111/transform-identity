@@ -85,6 +85,73 @@ async def test_connected_apps_list_pause_and_revoke(
 
 
 @pytest.mark.asyncio
+async def test_connected_app_service_is_transport_independent(session: AsyncSession) -> None:
+    """The use case accepts any resource-policy adapter, not HTTP."""
+    from transform_identity.schemas.connected_apps import UpdateConnectedAppRequest
+    from transform_identity.services.connected_apps import ConnectedAppService
+
+    class _RecordingPolicy:
+        def __init__(self) -> None:
+            self.written: list[dict] = []
+
+        async def list_folders(self, user_id):
+            return []
+
+        async def get_grant_folder_scope(self, grant_id):
+            for written in reversed(self.written):
+                if written["grant_id"] == grant_id:
+                    return {
+                        "folder_access": written["folder_access"],
+                        "folder_id": written["folder_id"],
+                        "history_scope": written["history_scope"],
+                    }
+            return None
+
+        async def set_grant_folder_scope(self, **kwargs):
+            self.written.append(kwargs)
+            return True
+
+        async def delete_grant_folder_scope(self, grant_id):
+            return True
+
+        async def purge_account(self, user_id):
+            return None
+
+    user = await _user(session, username="portable")
+    session.add(
+        OAuthGrantModel(
+            id="grant-portable",
+            user_id=user.id,
+            client_id="claude",
+            client_name="Claude",
+            scopes="openid profile",
+            status="ACTIVE",
+        )
+    )
+    await session.commit()
+
+    policy = _RecordingPolicy()
+    service = ConnectedAppService(policy)
+    response = await service.update(
+        session,
+        user_id=user.id,
+        grant_id="grant-portable",
+        payload=UpdateConnectedAppRequest(folder_access="ALL", history_scope="ALL"),
+    )
+
+    assert response.history_scope == "ALL"
+    assert policy.written == [
+        {
+            "grant_id": "grant-portable",
+            "user_id": user.id,
+            "folder_access": "ALL",
+            "folder_id": None,
+            "history_scope": "ALL",
+        }
+    ]
+
+
+@pytest.mark.asyncio
 async def test_internal_api_key_count_ignores_expired_and_revoked(
     client: AsyncClient, session: AsyncSession
 ) -> None:
@@ -194,7 +261,26 @@ async def test_consent_api_lists_scopes_and_filters_approval(
     import hashlib
 
     from transform_identity.models import OAuthClientModel
-    from transform_identity.services import transform_client
+
+    class _FakeResourcePolicy:
+        async def list_folders(self, user_id):
+            return []
+
+        async def get_grant_folder_scope(self, grant_id):
+            return None
+
+        async def set_grant_folder_scope(self, **kwargs):
+            return True
+
+        async def delete_grant_folder_scope(self, grant_id):
+            return True
+
+        async def purge_account(self, user_id):
+            return None
+
+    monkeypatch.setattr(
+        "transform_identity.api.deps.build_resource_policy", lambda: _FakeResourcePolicy()
+    )
 
     user = await _user(session, username="linus")
     session.add(
@@ -209,14 +295,6 @@ async def test_consent_api_lists_scopes_and_filters_approval(
         )
     )
     await session.commit()
-    monkeypatch.setattr(
-        transform_client, "list_folders", lambda user_id: _async([])
-    )
-    monkeypatch.setattr(
-        transform_client,
-        "set_grant_folder_scope",
-        lambda **kwargs: _async(True),
-    )
     headers = {"Authorization": f"Bearer {_token(user)}"}
     verifier = "a" * 64
     challenge = base64.urlsafe_b64encode(
@@ -261,7 +339,3 @@ async def test_consent_api_lists_scopes_and_filters_approval(
     assert redirect_url.startswith("https://claude.example/callback?")
     assert "code=" in redirect_url
     assert "state=xyz" in redirect_url
-
-
-async def _async(value):
-    return value

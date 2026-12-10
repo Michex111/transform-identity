@@ -359,10 +359,28 @@ class EmailPort(Protocol):
 
 class SmsPort(Protocol):
     async def send(self, message: SmsMessage) -> None: ...
+
+class ResourcePolicyPort(Protocol):
+    async def list_folders(self, user_id: int) -> list[dict[str, Any]]: ...
+    async def get_grant_folder_scope(self, grant_id: str) -> dict[str, Any] | None: ...
+    async def set_grant_folder_scope(self, *, grant_id: str, user_id: int,
+                                     folder_access: str, folder_id: str | None,
+                                     history_scope: str) -> bool: ...
+    async def delete_grant_folder_scope(self, grant_id: str) -> bool: ...
+    async def purge_account(self, user_id: int) -> None: ...
+
+class ImageTranscoderPort(Protocol):
+    async def to_webp(self, data: bytes) -> bytes: ...
+
+class RateLimiterPort(Protocol):
+    def allow(self, key: str) -> bool: ...
 ```
 
 `transform_identity.adapters.email` exposes `get_email_sender() -> EmailPort` and
 `transform_identity.adapters.sms` exposes `get_sms_sender() -> SmsPort` (both cached).
+The other adapters (`TransformResourcePolicy`, `PillowImageTranscoder`,
+`InMemoryRateLimiter`) are assembled in `transform_identity.bootstrap` and injected through
+`transform_identity.api.deps`; application code should not import them directly.
 
 ### `transform_identity.services.oauth_clients` (owned by `identity-oidc`)
 

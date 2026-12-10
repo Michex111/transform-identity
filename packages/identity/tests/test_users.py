@@ -275,6 +275,38 @@ async def test_avatar_rejects_non_image_content(client: AsyncClient):
     assert response.json()["detail"]["code"] == "AVATAR_INVALID"
 
 
+async def test_avatar_service_uses_injected_transcoder(session: AsyncSession):
+    """The use case is reusable without Pillow or HTTP."""
+    from transform_identity.models import UserModel
+    from transform_identity.services.avatars import AvatarService
+
+    class _Recorder:
+        def __init__(self) -> None:
+            self.received: bytes | None = None
+
+        async def to_webp(self, data: bytes) -> bytes:
+            self.received = data
+            return b"webp-bytes"
+
+    user = UserModel(
+        username="avatar",
+        email="avatar@example.com",
+        hashed_password="not-used",
+        is_active=True,
+    )
+    session.add(user)
+    await session.commit()
+    await session.refresh(user)
+
+    data = _png_bytes()
+    recorder = _Recorder()
+    await AvatarService(recorder).upload(session, user, filename="avatar.png", data=data)
+
+    assert recorder.received == data
+    assert user.avatar_data == b"webp-bytes"
+    assert user.avatar_content_type == "image/webp"
+
+
 # ---------------------------------------------------------------------------
 # Profile patch
 # ---------------------------------------------------------------------------
@@ -328,7 +360,9 @@ async def test_delete_account_success_purges_then_removes_row(
 ):
     _FakeAsyncClient.status_code = 200
     _FakeAsyncClient.calls = []
-    monkeypatch.setattr("transform_identity.services.users.httpx.AsyncClient", _FakeAsyncClient)
+    monkeypatch.setattr(
+        "transform_identity.adapters.transform_http.httpx.AsyncClient", _FakeAsyncClient
+    )
 
     assert (await _register(client)).status_code == 201
     token = await _access_token(client)
@@ -357,7 +391,9 @@ async def test_delete_account_purge_failure_is_503_and_keeps_row(
 ):
     _FakeAsyncClient.status_code = 500
     _FakeAsyncClient.calls = []
-    monkeypatch.setattr("transform_identity.services.users.httpx.AsyncClient", _FakeAsyncClient)
+    monkeypatch.setattr(
+        "transform_identity.adapters.transform_http.httpx.AsyncClient", _FakeAsyncClient
+    )
 
     assert (await _register(client)).status_code == 201
     token = await _access_token(client)

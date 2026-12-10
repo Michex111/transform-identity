@@ -2,25 +2,24 @@
 
 Paths, request shapes and status codes match the legacy transform-api so the
 existing SPA keeps working. Business rules live in ``services``; this module
-translates them into HTTP.
+reads input, calls a use case and returns a schema.
 """
 
 from __future__ import annotations
 
-import asyncio
-import io
-import logging
-from datetime import UTC, datetime
-from pathlib import Path
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, File, Response, UploadFile, status
 from fastapi.security import OAuth2PasswordRequestForm
-from PIL import Image, ImageOps, UnidentifiedImageError
 
 from transform_identity.adapters.email import get_email_sender
 from transform_identity.adapters.sms import get_sms_sender
-from transform_identity.api.deps import CurrentUser, DBSession
+from transform_identity.api.deps import (
+    AvatarServiceDep,
+    CurrentUser,
+    DBSession,
+    ResourcePolicyDep,
+)
 from transform_identity.api.errors import api_error
 from transform_identity.config import get_settings
 from transform_identity.ports import EmailPort, SmsPort
@@ -43,21 +42,19 @@ from transform_identity.schemas.auth import (
     VerifyPhoneRequest,
 )
 from transform_identity.security.exceptions import InvalidPhoneNumber, InvalidTokenError
-from transform_identity.security.passwords import verify_password_async
 from transform_identity.services import (
     email_verification,
     password_reset,
     phone_verification,
+    profile,
     users,
 )
+from transform_identity.services.avatars import MAX_AVATAR_UPLOAD_BYTES
 from transform_identity.services.errors import (
     AccountInactiveError,
     AccountPurgeError,
-    ConflictError,
     EmailNotVerifiedError,
-    InvalidConfirmationError,
     InvalidCredentialsError,
-    InvalidPasswordError,
     PhoneCodeAttemptsExceededError,
     PhoneCodeExpiredError,
     PhoneCodeInvalidError,
@@ -65,60 +62,11 @@ from transform_identity.services.errors import (
     PhoneNumberConflictError,
 )
 
-logger = logging.getLogger("transform_identity.api.users")
-
 router = APIRouter(prefix="/api/users", tags=["users"])
 user_alias_router = APIRouter(prefix="/api/v1/user", tags=["users"])
 
 EmailSenderDep = Annotated[EmailPort, Depends(get_email_sender)]
 SmsSenderDep = Annotated[SmsPort, Depends(get_sms_sender)]
-
-#: Hard cap on an avatar upload, enforced before decoding.
-MAX_AVATAR_UPLOAD_BYTES = 2 * 1024 * 1024
-AVATAR_SIZE_PX = 256
-AVATAR_WEBP_QUALITY = 82
-AVATAR_WEBP_METHOD = 4
-_AVATAR_EXTENSIONS = frozenset({"png", "jpg", "jpeg", "webp"})
-
-_PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
-_JPEG_SIGNATURE = b"\xff\xd8\xff"
-
-
-def _extension_of(filename: str) -> str:
-    return Path(filename).suffix.lower().lstrip(".")
-
-
-def _signature_matches(data: bytes, extension: str) -> bool:
-    if extension == "png":
-        return data.startswith(_PNG_SIGNATURE)
-    if extension in {"jpg", "jpeg"}:
-        return data.startswith(_JPEG_SIGNATURE)
-    if extension == "webp":
-        return len(data) >= 12 and data[:4] == b"RIFF" and data[8:12] == b"WEBP"
-    return False
-
-
-def _render_avatar(data: bytes) -> bytes:
-    """Downscale ``data`` into a square 256px WebP (runs off the event loop)."""
-    with Image.open(io.BytesIO(data)) as opened:
-        image = ImageOps.exif_transpose(opened)
-        image = image.convert("RGB")
-
-        width, height = image.size
-        side = min(width, height)
-        left = (width - side) // 2
-        top = (height - side) // 2
-        image = image.crop((left, top, left + side, top + side))
-        image = image.resize((AVATAR_SIZE_PX, AVATAR_SIZE_PX), Image.Resampling.LANCZOS)
-
-        buffer = io.BytesIO()
-        image.save(
-            buffer,
-            format="WEBP",
-            quality=AVATAR_WEBP_QUALITY,
-            method=AVATAR_WEBP_METHOD,
-        )
-        return buffer.getvalue()
 
 
 # ---------------------------------------------------------------------------
@@ -133,17 +81,14 @@ async def register_user(
     email_sender: EmailSenderDep,
 ) -> UserResponse:
     settings = get_settings()
-    try:
-        user = await users.create_user(
-            db,
-            username=payload.username,
-            email=payload.email,
-            password=payload.password,
-            first_name=payload.first_name,
-            last_name=payload.last_name,
-        )
-    except ConflictError as exc:
-        raise api_error(status.HTTP_409_CONFLICT, "CONFLICT", str(exc)) from None
+    user = await users.create_user(
+        db,
+        username=payload.username,
+        email=payload.email,
+        password=payload.password,
+        first_name=payload.first_name,
+        last_name=payload.last_name,
+    )
 
     await email_verification.issue_and_send_verification_email(
         user=user,
@@ -279,51 +224,21 @@ async def get_me(current_user: CurrentUser) -> UserResponse:
 async def update_profile(
     payload: UpdateProfileRequest, current_user: CurrentUser, db: DBSession
 ) -> UserResponse:
-    updates = payload.model_dump(exclude_unset=True)
-    changed: list[str] = []
-
-    for field in ("first_name", "last_name"):
-        if field in updates:
-            value = updates[field]
-            trimmed = value.strip() if isinstance(value, str) else None
-            setattr(current_user, field, trimmed or None)
-            changed.append(field)
-
-    if "default_save_folder_id" in updates:
-        # The folder table is transform-owned and identity cannot resolve it
-        # here; the value is stored as submitted (nullable, blank -> root).
-        folder = updates["default_save_folder_id"]
-        trimmed_folder = folder.strip() if isinstance(folder, str) else None
-        current_user.default_save_folder_id = trimmed_folder or None
-        changed.append("default_save_folder_id")
-
-    if changed:
-        await db.commit()
-        logger.info(
-            "profile_updated",
-            extra={
-                "user_id": current_user.id,
-                "action": "update",
-                "resource": "user_profile",
-                "fields": ",".join(changed),
-            },
-        )
-    return users.user_response(current_user)
+    return await profile.update_user_profile(
+        db, current_user, payload.model_dump(exclude_unset=True)
+    )
 
 
 @router.post("/me/password", status_code=status.HTTP_204_NO_CONTENT)
 async def change_password(
     payload: ChangePasswordRequest, current_user: CurrentUser, db: DBSession
 ) -> Response:
-    if not await verify_password_async(
-        payload.current_password, current_user.hashed_password
-    ):
-        raise api_error(
-            status.HTTP_400_BAD_REQUEST,
-            "INVALID_PASSWORD",
-            "Current password is incorrect.",
-        )
-    await users.update_password(db, current_user, payload.new_password)
+    await profile.change_user_password(
+        db,
+        current_user,
+        current_password=payload.current_password,
+        new_password=payload.new_password,
+    )
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
@@ -331,66 +246,22 @@ async def change_password(
 async def upload_avatar(
     current_user: CurrentUser,
     db: DBSession,
+    avatar_service: AvatarServiceDep,
     file: Annotated[UploadFile, File()],
 ) -> UserResponse:
-    if file is None or not file.filename:
-        raise api_error(status.HTTP_400_BAD_REQUEST, "AVATAR_INVALID", "Attach an image file.")
-
     # Read one byte past the cap so "exactly at the limit" is accepted.
     data = await file.read(MAX_AVATAR_UPLOAD_BYTES + 1)
-    if len(data) > MAX_AVATAR_UPLOAD_BYTES:
-        raise api_error(
-            413,
-            "AVATAR_TOO_LARGE",
-            "That image is larger than 2 MB. Choose a smaller file.",
-        )
-    if not data:
-        raise api_error(
-            status.HTTP_400_BAD_REQUEST, "AVATAR_INVALID", "The uploaded file is empty."
-        )
-
-    extension = _extension_of(file.filename)
-    if extension not in _AVATAR_EXTENSIONS:
-        raise api_error(
-            status.HTTP_400_BAD_REQUEST,
-            "AVATAR_INVALID",
-            "Avatars must be a PNG, JPEG or WebP image.",
-        )
-    if not _signature_matches(data, extension):
-        raise api_error(
-            status.HTTP_400_BAD_REQUEST,
-            "AVATAR_INVALID",
-            "That file's contents do not match its extension. Upload a real image.",
-        )
-
-    try:
-        rendered = await asyncio.to_thread(_render_avatar, data)
-    except Image.DecompressionBombError:
-        logger.warning("Rejected a decompression-bomb avatar for user %s", current_user.id)
-        raise api_error(
-            status.HTTP_400_BAD_REQUEST, "AVATAR_INVALID", "That image is too large to process."
-        ) from None
-    except (UnidentifiedImageError, OSError, ValueError) as exc:
-        logger.warning("Rejected an undecodable avatar for user %s: %s", current_user.id, exc)
-        raise api_error(
-            status.HTTP_400_BAD_REQUEST,
-            "AVATAR_INVALID",
-            "That file could not be read as an image.",
-        ) from None
-
-    current_user.avatar_data = rendered
-    current_user.avatar_content_type = "image/webp"
-    current_user.avatar_updated_at = datetime.now(UTC)
-    await db.commit()
+    await avatar_service.upload(
+        db, current_user, filename=file.filename or "", data=data
+    )
     return users.user_response(current_user)
 
 
 @router.delete("/me/avatar", response_model=UserResponse)
-async def delete_avatar(current_user: CurrentUser, db: DBSession) -> UserResponse:
-    current_user.avatar_data = None
-    current_user.avatar_content_type = None
-    current_user.avatar_updated_at = None
-    await db.commit()
+async def delete_avatar(
+    current_user: CurrentUser, db: DBSession, avatar_service: AvatarServiceDep
+) -> UserResponse:
+    await avatar_service.remove(db, current_user)
     return users.user_response(current_user)
 
 
@@ -511,7 +382,10 @@ async def delete_phone_number(current_user: CurrentUser, db: DBSession) -> Respo
 
 @router.delete("/me", status_code=status.HTTP_204_NO_CONTENT)
 async def delete_account(
-    payload: DeleteAccountRequest, current_user: CurrentUser, db: DBSession
+    payload: DeleteAccountRequest,
+    current_user: CurrentUser,
+    db: DBSession,
+    resource_policy: ResourcePolicyDep,
 ) -> Response:
     try:
         await users.delete_user_account(
@@ -520,15 +394,8 @@ async def delete_account(
             password=payload.password,
             confirm=payload.confirm,
             settings=get_settings(),
+            resource_policy=resource_policy,
         )
-    except InvalidConfirmationError as exc:
-        raise api_error(
-            status.HTTP_400_BAD_REQUEST, "INVALID_CONFIRMATION", str(exc)
-        ) from None
-    except InvalidPasswordError:
-        raise api_error(
-            status.HTTP_400_BAD_REQUEST, "INVALID_PASSWORD", "Password is incorrect."
-        ) from None
     except AccountPurgeError:
         raise api_error(
             status.HTTP_503_SERVICE_UNAVAILABLE,
@@ -536,7 +403,6 @@ async def delete_account(
             "Your account could not be deleted right now. Nothing was changed; try again.",
         ) from None
     return Response(status_code=status.HTTP_204_NO_CONTENT)
-
 
 
 @user_alias_router.get("/profile", response_model=UserResponse)

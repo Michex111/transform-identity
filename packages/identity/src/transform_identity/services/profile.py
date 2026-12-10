@@ -10,13 +10,20 @@ the same attributes, so it is testable without a database.
 
 from __future__ import annotations
 
+import logging
 from base64 import b64encode
 from typing import TYPE_CHECKING
 
+from sqlalchemy.ext.asyncio import AsyncSession
+
 from transform_identity.schemas.auth import UserResponse
+from transform_identity.security.passwords import hash_password_async, verify_password_async
+from transform_identity.services.errors import InvalidPasswordError
 
 if TYPE_CHECKING:  # pragma: no cover - typing only
     from transform_identity.models.user import UserModel
+
+logger = logging.getLogger("transform_identity.users")
 
 
 def _clean_name(value: str | None) -> str | None:
@@ -85,3 +92,51 @@ def to_user_response(user: UserModel) -> UserResponse:
         phone_verified=user.phone_verified,
         default_save_folder_id=user.default_save_folder_id,
     )
+
+
+async def update_user_profile(
+    db: AsyncSession, user: UserModel, updates: dict[str, object]
+) -> UserResponse:
+    """Apply a partial profile update and return the computed representation."""
+    changed: list[str] = []
+
+    for field in ("first_name", "last_name"):
+        if field in updates:
+            value = updates[field]
+            trimmed = value.strip() if isinstance(value, str) else None
+            setattr(user, field, trimmed or None)
+            changed.append(field)
+
+    if "default_save_folder_id" in updates:
+        # The folder table is transform-owned and identity cannot resolve it
+        # here; the value is stored as submitted (nullable, blank -> root).
+        folder = updates["default_save_folder_id"]
+        trimmed_folder = folder.strip() if isinstance(folder, str) else None
+        user.default_save_folder_id = trimmed_folder or None
+        changed.append("default_save_folder_id")
+
+    if changed:
+        await db.commit()
+        logger.info(
+            "profile_updated",
+            extra={
+                "user_id": user.id,
+                "action": "update",
+                "resource": "user_profile",
+                "fields": ",".join(changed),
+            },
+        )
+    return to_user_response(user)
+
+
+async def change_user_password(
+    db: AsyncSession,
+    user: UserModel,
+    *,
+    current_password: str,
+    new_password: str,
+) -> None:
+    if not await verify_password_async(current_password, user.hashed_password):
+        raise InvalidPasswordError("Current password is incorrect.")
+    user.hashed_password = await hash_password_async(new_password)
+    await db.commit()

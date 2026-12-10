@@ -61,6 +61,7 @@ from transform_identity.services.grants import (
     scopes_of,
     touch_grant,
 )
+from transform_identity.services.oauth_errors import OAuthError
 
 #: Codes are short-lived by design; they are redeemed by a machine immediately.
 AUTHORIZATION_CODE_TTL_SECONDS = 300
@@ -74,31 +75,6 @@ _PKCE_UNRESERVED = frozenset(
 )
 _REFRESH_KIND = "refresh"
 _REVOCATION_KIND = "revoked"
-
-
-class OAuthError(Exception):
-    """A protocol error carrying the RFC 6749 ``error`` shape.
-
-    ``redirect_uri`` is set only when the redirect target has already been validated
-    against the client registration; the authorize endpoint redirects the error back to the
-    client in that case instead of rendering JSON.
-    """
-
-    def __init__(
-        self,
-        error: str,
-        description: str | None = None,
-        *,
-        status_code: int = 400,
-        redirect_uri: str | None = None,
-        headers: dict[str, str] | None = None,
-    ) -> None:
-        super().__init__(description or error)
-        self.error = error
-        self.description = description
-        self.status_code = status_code
-        self.redirect_uri = redirect_uri
-        self.headers = headers or {}
 
 
 @dataclass(frozen=True)

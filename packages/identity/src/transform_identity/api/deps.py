@@ -10,12 +10,34 @@ from fastapi.security import OAuth2PasswordBearer
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from transform_identity.api.errors import unauthorized
+from transform_identity.bootstrap import (
+    get_avatar_transcoder as build_avatar_transcoder,
+)
+from transform_identity.bootstrap import (
+    get_oauth_client_authenticator as build_oauth_client_authenticator,
+)
+from transform_identity.bootstrap import (
+    get_registration_rate_limiter as build_registration_rate_limiter,
+)
+from transform_identity.bootstrap import (
+    get_resource_policy as build_resource_policy,
+)
 from transform_identity.config import get_settings
 from transform_identity.db import get_db
 from transform_identity.models import UserModel
+from transform_identity.ports import (
+    ImageTranscoderPort,
+    RateLimiterPort,
+    ResourcePolicyPort,
+)
 from transform_identity.security.exceptions import InvalidTokenError
 from transform_identity.security.jwt import get_jwt_service
 from transform_identity.security.session import SessionSigner
+from transform_identity.services.avatars import AvatarService
+from transform_identity.services.client_auth import OAuthClientAuthenticator
+from transform_identity.services.client_registration import ClientRegistrationService
+from transform_identity.services.connected_apps import ConnectedAppService
+from transform_identity.services.consent import ConsentService
 
 oauth2_scheme = OAuth2PasswordBearer(tokenUrl="/api/users/token", auto_error=False)
 
@@ -85,6 +107,63 @@ async def get_optional_user(
 
 
 OptionalUser = Annotated[UserModel | None, Depends(get_optional_user)]
+
+
+# ---------------------------------------------------------------------------
+# Ports and application services
+# ---------------------------------------------------------------------------
+
+
+def get_resource_policy() -> ResourcePolicyPort:
+    return build_resource_policy()
+
+
+def get_avatar_transcoder() -> ImageTranscoderPort:
+    return build_avatar_transcoder()
+
+
+def get_registration_rate_limiter() -> RateLimiterPort:
+    return build_registration_rate_limiter()
+
+
+def get_connected_app_service(
+    resource_policy: Annotated[ResourcePolicyPort, Depends(get_resource_policy)],
+) -> ConnectedAppService:
+    return ConnectedAppService(resource_policy)
+
+
+def get_consent_service(
+    resource_policy: Annotated[ResourcePolicyPort, Depends(get_resource_policy)],
+) -> ConsentService:
+    return ConsentService(resource_policy)
+
+
+def get_avatar_service(
+    transcoder: Annotated[ImageTranscoderPort, Depends(get_avatar_transcoder)],
+) -> AvatarService:
+    return AvatarService(transcoder)
+
+
+def get_oauth_client_authenticator() -> OAuthClientAuthenticator:
+    return build_oauth_client_authenticator()
+
+
+def get_client_registration_service(
+    rate_limiter: Annotated[RateLimiterPort, Depends(get_registration_rate_limiter)],
+) -> ClientRegistrationService:
+    return ClientRegistrationService(rate_limiter)
+
+
+ResourcePolicyDep = Annotated[ResourcePolicyPort, Depends(get_resource_policy)]
+ConnectedAppServiceDep = Annotated[ConnectedAppService, Depends(get_connected_app_service)]
+ConsentServiceDep = Annotated[ConsentService, Depends(get_consent_service)]
+AvatarServiceDep = Annotated[AvatarService, Depends(get_avatar_service)]
+OAuthClientAuthenticatorDep = Annotated[
+    OAuthClientAuthenticator, Depends(get_oauth_client_authenticator)
+]
+ClientRegistrationServiceDep = Annotated[
+    ClientRegistrationService, Depends(get_client_registration_service)
+]
 
 
 async def require_internal_token(

@@ -1,5 +1,49 @@
 # Architecture
 
+## Layering (ports and adapters)
+
+Identity is a hexagonal (ports-and-adapters) monolith. Dependencies point
+inward: the API and adapters depend on the application core; the core does not
+import FastAPI, SQLAlchemy transport code, HTTP clients or provider SDKs.
+
+```
+api/                 transport: parse input, call a use case, shape a response
+  routers/           thin FastAPI endpoints
+  deps.py            FastAPI wiring for ports and services
+services/            use cases and domain rules (framework-independent)
+ports/               protocols the core depends on
+  messaging.py       EmailPort / SmsPort + message DTOs
+  resource_policy.py ResourcePolicyPort (transform's folder/account policy)
+  avatar.py          ImageTranscoderPort
+  rate_limit.py      RateLimiterPort
+adapters/            implementations of the ports
+  email.py, sms.py   provider selection (console/SMTP/Resend/Twilio)
+  transform_http.py  HTTP client for transform-api internal endpoints
+  avatar_pillow.py   Pillow image transcoding
+  rate_limit.py      in-process registration limiter
+bootstrap.py         composition root: chooses adapters and assembles services
+```
+
+Rules:
+
+- A router never contains a business rule, an `httpx` call, or a commit. It
+  translates a request into a service call and a service result into a schema.
+- A service receives its collaborators through its constructor. It raises a
+  typed error from `services.errors` (or `services.oauth_errors` for protocol
+  responses), never an `HTTPException`.
+- A port is a `typing.Protocol`. Tests and alternative deployments can provide
+  a fake or a different provider without editing the service.
+- `bootstrap.py` is the only module that names a concrete adapter. FastAPI
+  dependencies in `api/deps.py` expose those objects to the routers, and tests
+  can override the dependency or the factory.
+- Expected `ServiceError` instances are translated centrally by the handler in
+  `main.py`; endpoints that need HTML or the OAuth error envelope catch them
+  explicitly.
+
+This keeps the HTTP surface replaceable (for example, a CLI or worker can call
+the same services), makes integrations swappable, and lets the use cases be
+tested without a server.
+
 ## Components
 
 ```

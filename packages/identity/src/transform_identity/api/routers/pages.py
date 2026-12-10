@@ -30,21 +30,26 @@ from fastapi.responses import HTMLResponse, RedirectResponse
 from fastapi.templating import Jinja2Templates
 from itsdangerous import BadSignature, URLSafeTimedSerializer
 
-from transform_identity.api.deps import DBSession, OptionalUser, SessionSignerDep
+from transform_identity.api.deps import (
+    ConsentServiceDep,
+    DBSession,
+    OptionalUser,
+    SessionSignerDep,
+)
 from transform_identity.config import get_settings
 from transform_identity.security.session import SessionData
-from transform_identity.services import grants, transform_client, users
+from transform_identity.services import users
+from transform_identity.services.consent import AuthorizationRequest, FolderSelection
 from transform_identity.services.errors import (
     AccountInactiveError,
     EmailNotVerifiedError,
     InvalidCredentialsError,
+    InvalidFolderSelectionError,
 )
 from transform_identity.services.oidc import (
     AuthorizationView,
     OAuthError,
-    build_authorization_view,
     build_redirect_uri,
-    complete_authorization,
 )
 
 router = APIRouter(tags=["pages"], include_in_schema=False)
@@ -363,6 +368,7 @@ async def consent_page(
     request: Request,
     db: DBSession,
     user: OptionalUser,
+    service: ConsentServiceDep,
     client_id: str,
     redirect_uri: str,
     response_type: str = "code",
@@ -376,17 +382,20 @@ async def consent_page(
     if user is None:
         return _redirect_to_login(request)
     try:
-        view = await build_authorization_view(
+        context = await service.describe(
             db,
-            client_id=client_id,
-            redirect_uri=redirect_uri,
-            response_type=response_type,
-            scope=scope,
-            code_challenge=code_challenge,
-            code_challenge_method=code_challenge_method,
-            resource=resource or None,
-            state=state or None,
-            nonce=nonce or None,
+            user_id=user.id,
+            request=AuthorizationRequest(
+                client_id=client_id,
+                redirect_uri=redirect_uri,
+                response_type=response_type,
+                scope=scope,
+                code_challenge=code_challenge,
+                code_challenge_method=code_challenge_method,
+                resource=resource or None,
+                state=state or None,
+                nonce=nonce or None,
+            ),
         )
     except OAuthError as exc:
         return render_error(
@@ -395,8 +404,7 @@ async def consent_page(
             title="Authorization request could not be completed",
             message=exc.description or "The request is invalid.",
         )
-    folders = await transform_client.list_folders(user.id)
-    return render_consent(request, view=view, folders=folders)
+    return render_consent(request, view=context.view, folders=context.folders)
 
 
 @router.post("/consent", response_model=None)
@@ -404,6 +412,7 @@ async def consent_submit(
     request: Request,
     db: DBSession,
     user: OptionalUser,
+    service: ConsentServiceDep,
     client_id: Annotated[str, Form()],
     redirect_uri: Annotated[str, Form()],
     response_type: Annotated[str, Form()] = "code",
@@ -431,18 +440,49 @@ async def consent_submit(
             message="Please reload the authorization request and try again.",
         )
 
+    authorization = AuthorizationRequest(
+        client_id=client_id,
+        redirect_uri=redirect_uri,
+        response_type=response_type,
+        scope=requested_scope,
+        code_challenge=code_challenge,
+        code_challenge_method=code_challenge_method,
+        resource=resource or None,
+        state=state or None,
+        nonce=nonce or None,
+    )
+    folder = FolderSelection(
+        folder_access=folder_access,
+        folder_id=folder_id or None,
+        history_scope=history_scope,
+        enforce_ownership=True,
+    )
+
     try:
-        view = await build_authorization_view(
+        target = await service.approve(
             db,
-            client_id=client_id,
-            redirect_uri=redirect_uri,
-            response_type=response_type,
-            scope=requested_scope,
-            code_challenge=code_challenge,
-            code_challenge_method=code_challenge_method,
-            resource=resource or None,
-            state=state or None,
-            nonce=nonce or None,
+            user=user,
+            request=authorization,
+            approved_scopes=scope,
+            decision=decision,
+            folder=folder,
+        )
+    except InvalidFolderSelectionError as exc:
+        try:
+            view = await service.build_view(db, authorization)
+        except OAuthError as oauth_exc:
+            return render_error(
+                request,
+                status_code=oauth_exc.status_code,
+                title="Authorization request could not be completed",
+                message=oauth_exc.description or "The request is invalid.",
+            )
+        return render_consent(
+            request,
+            view=view,
+            folders=exc.folders,
+            error=str(exc),
+            status_code=400,
         )
     except OAuthError as exc:
         if exc.redirect_uri:
@@ -462,38 +502,4 @@ async def consent_submit(
             message=exc.description or "The request is invalid.",
         )
 
-    target = await complete_authorization(
-        db,
-        user=user,
-        view=view,
-        approved_scopes=scope,
-        decision=decision,
-    )
-
-    if decision == "approve":
-        folders = await transform_client.list_folders(user.id)
-        selected_folder = folder_id if folder_access == "FOLDER" else None
-        if folder_access == "FOLDER" and selected_folder not in {
-            str(folder.get("id")) for folder in folders
-        }:
-            return render_consent(
-                request,
-                view=view,
-                folders=folders,
-                error="Choose a folder you own, or allow access to all folders.",
-                status_code=400,
-            )
-        grant = await grants.get_grant_for_user_client(
-            db, user_id=user.id, client_id=view.client.client_id
-        )
-        if grant is not None:
-            await transform_client.set_grant_folder_scope(
-                grant_id=grant.id,
-                user_id=user.id,
-                folder_access="FOLDER" if selected_folder else "ALL",
-                folder_id=selected_folder,
-                history_scope=history_scope if history_scope in {"AGENT", "ALL"} else "AGENT",
-            )
-
-    await db.commit()
     return RedirectResponse(url=target, status_code=302)

@@ -28,6 +28,7 @@ from transform_identity.config import get_settings
 from transform_identity.db import session_scope
 from transform_identity.migrations_runner import initialize_database
 from transform_identity.security.jwt import get_jwt_service
+from transform_identity.services.errors import ServiceError
 
 settings = get_settings()
 logger = logging.getLogger(__name__)
@@ -76,6 +77,22 @@ async def validation_error(_: Request, exc: RequestValidationError) -> JSONRespo
     echo.
     """
     return JSONResponse(status_code=422, content={"detail": validation_error_detail(exc)})
+
+
+@app.exception_handler(ServiceError)
+async def service_error(_: Request, exc: ServiceError) -> JSONResponse:
+    """Translate typed application errors into the compatibility error shape.
+
+    Endpoints that need HTML or the OAuth protocol envelope catch the error
+    themselves; everything else gets one consistent mapping.
+    """
+    detail: dict[str, object] = {"code": exc.code, "message": exc.message}
+    detail.update(exc.extra)
+    return JSONResponse(
+        status_code=exc.status_code,
+        content={"detail": detail},
+        headers=dict(exc.headers or {}),
+    )
 
 
 @app.exception_handler(StarletteHTTPException)
