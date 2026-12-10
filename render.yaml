@@ -77,9 +77,10 @@ services:
   - type: web
     name: transform-identity
     runtime: docker
-    # `starter` (not `free`): a free instance spins down and adds ~50s cold
-    # starts to every authentication request. Adjust to your plan.
-    plan: starter
+    # `free` is deliberate for now: no cost, at the price of a cold start after
+    # idle (~50s), which the gateway surfaces as a timeout on the first auth
+    # request. Switch to `starter` before pointing real traffic at it.
+    plan: free
     region: oregon
     branch: main
     autoDeployTrigger: off
