@@ -31,9 +31,15 @@ envVarGroups:
     envVars:
       - key: ENVIRONMENT
         value: production
-      # Migrations run once in preDeployCommand, not in every replica's startup.
+      # Migrations run at startup rather than in preDeployCommand.
+      #
+      # `preDeployCommand` requires a paid instance type; on the `free` plan
+      # Render ignores it, so the schema is never created and the first query
+      # fails with `relation "users" does not exist`. With one instance there is
+      # no race, so startup migration is the correct choice here. Switch this to
+      # "false" when moving to a paid plan and running more than one instance.
       - key: RUN_MIGRATIONS
-        value: "false"
+        value: "true"
       - key: IDENTITY_AUDIENCES
         value: '["transform-api"]'
       - key: ACCESS_TOKEN_TTL_SECONDS
@@ -93,6 +99,10 @@ services:
     dockerCommand: uv run uvicorn transform_identity.main:app --host 0.0.0.0 --port $PORT
     # Runs before the new version receives traffic. Idempotent Alembic upgrade;
     # keeps identity migrations ahead of transform's release.
+    #
+    # PAID PLANS ONLY: Render ignores this on `free`. The blueprint therefore
+    # also sets RUN_MIGRATIONS=true, which is safe with a single instance. When
+    # upgrading, keep this and set RUN_MIGRATIONS=false so replicas never race.
     preDeployCommand: uv run alembic -c packages/identity/alembic.ini upgrade head
     envVars:
       - fromGroup: transform-identity-config
