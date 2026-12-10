@@ -274,3 +274,112 @@ expires_at)` and caches positive/negative results in-process (Redis adapter opti
 
 `gateway_principal(request, shared_secret)` returns a `Principal` only when the gateway header
 matches; otherwise `None`.
+
+## 11. Internal Python interfaces (agent coordination)
+
+These signatures are frozen for Wave 1/2. Imports are direct module imports; do not add
+re-exports to `services/__init__.py`.
+
+### `transform_identity.services.errors` (owned by `identity-auth`)
+
+```python
+class ServiceError(Exception): ...
+class ConflictError(ServiceError): ...
+class NotFoundError(ServiceError): ...
+class InvalidCredentialsError(ServiceError): ...
+class AccountInactiveError(ServiceError): ...
+class EmailNotVerifiedError(ServiceError):
+    def __init__(self, email: str) -> None: ...
+```
+
+### `transform_identity.services.users` (owned by `identity-auth`)
+
+```python
+async def get_user_by_id(db, user_id: int) -> UserModel | None
+async def resolve_login_user(db, identifier: str) -> tuple[UserModel | None, str]
+async def create_user(db, *, username: str, email: str, password: str,
+                      first_name: str | None = None, last_name: str | None = None) -> UserModel
+async def authenticate_credentials(db, identifier: str, password: str) -> UserModel
+async def update_password(db, user: UserModel, new_password: str) -> None
+def user_response(user: UserModel) -> UserResponse
+async def issue_token_response(user: UserModel, *, client_id: str = "transform-web",
+                               scope: str = "openid profile email api:full") -> TokenResponse
+```
+
+`authenticate_credentials` raises `InvalidCredentialsError`, `AccountInactiveError`, or
+`EmailNotVerifiedError`; it performs the dummy-hash timing equalisation and respects the
+verification gate. `issue_token_response` signs an RS256 access token plus a rotating opaque
+refresh token.
+
+### `transform_identity.services.api_keys` (owned by `identity-auth`)
+
+```python
+async def create_api_key(db, *, user_id: int, name: str, expires_in_days: int | None,
+                         rate_limit_per_minute: int) -> tuple[str, APIKeyModel]
+async def list_api_keys(db, user_id: int) -> list[APIKeyModel]
+async def revoke_api_key(db, key_id: str, user_id: int) -> APIKeyModel | None
+async def authenticate_api_key(db, raw_key: str) -> APIKeyModel | None
+async def introspect_api_key(db, raw_key: str) -> dict
+```
+
+`introspect_api_key` returns a fully populated RFC 7662 payload (with `active` false when the
+key is not valid) and never raises for an unknown key.
+
+### `transform_identity.ports` (owned by `identity-auth`)
+
+```python
+@dataclass(frozen=True)
+class EmailMessage:
+    to: str
+    subject: str
+    text: str
+    html: str | None = None
+
+@dataclass(frozen=True)
+class SmsMessage:
+    to: str
+    body: str
+
+class EmailPort(Protocol):
+    async def send(self, message: EmailMessage) -> None: ...
+
+class SmsPort(Protocol):
+    async def send(self, message: SmsMessage) -> None: ...
+```
+
+`transform_identity.adapters.email` exposes `get_email_sender() -> EmailPort` and
+`transform_identity.adapters.sms` exposes `get_sms_sender() -> SmsPort` (both cached).
+
+### `transform_identity.services.oauth_clients` (owned by `identity-oidc`)
+
+```python
+async def get_client(db, client_id: str) -> OAuthClientModel | None
+async def create_client(db, *, client_name: str, redirect_uris: list[str],
+                        scopes: list[str], token_endpoint_auth_method: str = "none",
+                        is_first_party: bool = False) -> tuple[OAuthClientModel, str | None]
+async def verify_client_secret(client: OAuthClientModel, secret: str) -> bool
+```
+
+### `transform_identity.services.grants` (owned by `identity-oidc`, extended by `identity-grants`)
+
+```python
+async def get_grant(db, grant_id: str) -> OAuthGrantModel | None
+async def get_or_create_grant(db, *, user: UserModel, client: OAuthClientModel,
+                              scopes: list[str], resource: str | None) -> OAuthGrantModel
+async def is_grant_active(grant: OAuthGrantModel) -> bool
+```
+
+Wave 2 `identity-grants` may add new modules but must not edit `services/oauth_clients.py` or
+the three functions above; it may add `services/grant_management.py` and
+`api/routers/connected_apps.py`.
+
+### `transform_identity.services.oidc` (owned by `identity-oidc`)
+
+```python
+async def issue_authorization_code(...) -> str
+async def exchange_authorization_code(...) -> dict
+async def rotate_refresh_token(...) -> dict
+async def revoke_token(...) -> None
+```
+
+The OIDC router and the hosted pages are the only callers.
