@@ -1,0 +1,76 @@
+name: CI
+
+on:
+  push:
+    branches: ["**"]
+  pull_request:
+    branches: ["**"]
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: Identity (lint, types, tests)
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: identity
+          POSTGRES_PASSWORD: identity
+          POSTGRES_DB: identity
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U identity"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+
+      - name: Set up Python
+        run: uv python install 3.14
+
+      - name: Install dependencies
+        run: uv sync --frozen --all-packages
+
+      - name: Lint
+        run: uv run ruff check packages
+
+      - name: Type check
+        run: uv run pyrefly check
+
+      - name: Migrations (fresh Postgres)
+        env:
+          DATABASE_URL: postgresql+asyncpg://identity:identity@localhost:5432/identity
+          JWT_KEYS: '[]'
+        run: |
+          uv run python scripts/generate_keys.py --json-only > /tmp/keys.json
+          export JWT_KEYS="$(cat /tmp/keys.json)"
+          uv run alembic -c packages/identity/alembic.ini upgrade head
+
+      - name: Tests
+        env:
+          ENVIRONMENT: development
+          DATABASE_URL: postgresql+asyncpg://identity:identity@localhost:5432/identity
+          REDIS_URL: redis://localhost:6379/0
+          IDENTITY_ISSUER: http://testserver
+          IDENTITY_AUDIENCES: '["transform-api"]'
+          SESSION_SECRET: ci-session-secret
+          PHONE_CODE_SECRET: ci-phone-code-secret
+          INTROSPECTION_CLIENT_SECRET: ci-introspection-secret
+          GATEWAY_SHARED_SECRET: ci-gateway-secret
+          INTERNAL_TOKEN: ci-internal-token
+        run: uv run pytest -q

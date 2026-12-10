@@ -1,0 +1,11 @@
+# Pyrefly configuration for the uv workspace.
+# Every project import is package-qualified (`transform_identity...`,
+# `transform_identity_client...`), so both src roots are on the search path.
+project-includes = ["packages"]
+project-excludes = [
+  "**/.venv/**",
+  "**/__pycache__/**",
+  "**/.pytest_cache/**",
+  "**/migrations/versions/**",
+]
+search-path = ["packages/identity/src", "packages/client/src"]
