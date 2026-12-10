@@ -7,7 +7,6 @@ from datetime import UTC, datetime, timedelta
 import pytest
 from httpx import AsyncClient
 from sqlalchemy.ext.asyncio import AsyncSession
-
 from transform_identity.models import APIKeyModel, OAuthGrantModel, UserModel
 from transform_identity.security.jwt import get_jwt_service
 from transform_identity.security.passwords import hash_password
