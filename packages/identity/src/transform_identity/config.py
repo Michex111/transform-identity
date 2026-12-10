@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
@@ -38,7 +39,13 @@ class Settings(BaseSettings):
 
     ENVIRONMENT: str = "development"
     APP_BASE_URL: str = "http://localhost:5173"
-    IDENTITY_ISSUER: str = "http://localhost:8100"
+    # The public origin that appears in ``iss`` and in discovery. Left blank it
+    # resolves from ``RENDER_EXTERNAL_URL`` (injected by Render) and otherwise
+    # falls back to the development port. Resolving it automatically matters on
+    # a first deploy: the hostname is not knowable before the service exists,
+    # and a mismatch between ``iss`` and the URL clients use to verify would
+    # make every token unverifiable.
+    IDENTITY_ISSUER: str = ""
     IDENTITY_AUDIENCES: list[str] = Field(default_factory=lambda: ["transform-api"])
 
     DATABASE_URL: SecretStr = SecretStr("sqlite+aiosqlite:///./transform_identity.db")
@@ -105,6 +112,13 @@ class Settings(BaseSettings):
         if isinstance(value, str) and not value.strip().startswith("["):
             return [part.strip() for part in value.split(",") if part.strip()]
         return value
+
+    def model_post_init(self, __context: object) -> None:
+        if not self.IDENTITY_ISSUER.strip():
+            render_url = (os.environ.get("RENDER_EXTERNAL_URL") or "").strip()
+            object.__setattr__(
+                self, "IDENTITY_ISSUER", (render_url or "http://localhost:8100").rstrip("/")
+            )
 
     @property
     def is_production(self) -> bool:

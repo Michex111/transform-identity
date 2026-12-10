@@ -56,6 +56,15 @@ envVarGroups:
         value: __Host-identity_session
       - key: LOG_LEVEL
         value: INFO
+      # These are self-contained: no other service needs to share them, so
+      # Render generates strong random values once at creation. They are
+      # readable (and copyable) in the dashboard afterwards.
+      - key: SESSION_SECRET
+        generateValue: true
+      - key: PHONE_CODE_SECRET
+        generateValue: true
+      - key: INTROSPECTION_CLIENT_SECRET
+        generateValue: true
 
 services:
   - type: web
@@ -80,50 +89,40 @@ services:
     envVars:
       - fromGroup: transform-identity-config
 
-      # --- Required, set in the Render dashboard (never committed) ----------
-      # Shared Transform Postgres.
+      # --- Required: two values, both dashboard-managed -------------------
+      # Shared Transform Postgres (the same database transform-api uses).
       - key: DATABASE_URL
         sync: false
-      # Optional cache/rate-limit backend (recommended in production).
-      - key: REDIS_URL
+      # Signing key list, generated once with:
+      #   uv run python scripts/generate_keys.py --json-only
+      # Paste the whole JSON array as the value. Exactly one key is "active".
+      - key: JWT_KEYS
         sync: false
 
-      # Public issuer URL, e.g. https://transform-identity.onrender.com.
-      # Must be the URL clients and transform-api use for discovery/JWKS, and
-      # exactly matches the `iss` claim in issued tokens.
+      # --- Optional overrides ---------------------------------------------
+      # Cache / rate-limit backend (recommended; the service falls back to an
+      # in-process limiter without it).
+      - key: REDIS_URL
+        sync: false
+      # Defaults to RENDER_EXTERNAL_URL, which is the right value on Render.
+      # Set it only when identity is served from a custom domain.
       - key: IDENTITY_ISSUER
         sync: false
-      # SPA origins allowed by CORS, e.g. ["https://transform-web.onrender.com"].
+      # SPA origins allowed by CORS. Defaults are development origins, so set
+      # this to the real SPA origin(s) before pointing the SPA at identity.
       - key: ALLOWED_ORIGINS
         sync: false
       - key: APP_BASE_URL
         sync: false
-
-      # Signing keys: a JSON list (JWT_KEYS) or a mounted JSON file
-      # (JWT_KEYS_FILE). Generate with scripts/generate_keys.py. Exactly one
-      # key must be active; keep the previous key for verification during a
-      # rotation window.
-      - key: JWT_KEYS
-        sync: false
-      - key: JWT_KEYS_FILE
-        sync: false
-
-      # Gateway trust contract (docs/contracts.md §7). The same value must be
-      # configured on the gateway and on transform-api.
+      # Gateway trust contract (docs/contracts.md §7). Must match the gateway
+      # and transform-api. Leave unset until the gateway is introduced; the API
+      # logs a warning and still accepts bearer JWTs.
       - key: GATEWAY_SHARED_SECRET
         sync: false
-      - key: INTROSPECTION_CLIENT_SECRET
-        sync: false
+      # Protects /internal/*. Must match transform-api's INTERNAL_TOKEN.
       - key: INTERNAL_TOKEN
         sync: false
-
-      # Session + phone-code signing. Required in production.
-      - key: SESSION_SECRET
-        sync: false
-      - key: PHONE_CODE_SECRET
-        sync: false
-
-      # Identity -> transform internal callbacks (purge / MCP folder scope).
+      # Identity -> transform callbacks (account purge, MCP folder scope).
       - key: TRANSFORM_INTERNAL_BASE_URL
         sync: false
 
