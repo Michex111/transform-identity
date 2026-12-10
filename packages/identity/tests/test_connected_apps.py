@@ -8,6 +8,7 @@ from datetime import UTC, datetime, timedelta
 import pytest
 from httpx import AsyncClient
 from sqlalchemy.ext.asyncio import AsyncSession
+from transform_identity.config import get_settings
 from transform_identity.models import APIKeyModel, OAuthGrantModel, UserModel
 from transform_identity.security.jwt import get_jwt_service
 from transform_identity.security.passwords import hash_password
@@ -110,9 +111,10 @@ async def test_internal_api_key_count_ignores_expired_and_revoked(
     denied = await client.get(f"/internal/users/{user.id}/api-key-count")
     assert denied.status_code == 401
 
+    internal_token = get_settings().INTERNAL_TOKEN.get_secret_value()
     response = await client.get(
         f"/internal/users/{user.id}/api-key-count",
-        headers={"X-Internal-Token": "test-internal-token"},
+        headers={"X-Internal-Token": internal_token},
     )
     assert response.status_code == 200
     assert response.json() == {"active": 1}
@@ -147,7 +149,12 @@ async def test_paused_grant_is_inactive_at_introspection(
         client_id="claude",
         grant_id="grant-pause",
     ).token
-    basic = base64.b64encode(b"gateway:test-introspection-secret").decode()
+    settings = get_settings()
+    credentials = (
+        f"{settings.INTROSPECTION_CLIENT_ID}:"
+        f"{settings.INTROSPECTION_CLIENT_SECRET.get_secret_value()}"
+    )
+    basic = base64.b64encode(credentials.encode()).decode()
 
     response = await client.post(
         "/oauth/introspect",

@@ -10,7 +10,7 @@ from httpx import AsyncClient
 from PIL import Image
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
-from transform_identity.config import Settings
+from transform_identity.config import Settings, get_settings
 from transform_identity.models import UserModel
 from transform_identity.security.jwt import get_jwt_service
 from transform_identity.services import users
@@ -345,7 +345,8 @@ async def test_delete_account_success_purges_then_removes_row(
     assert remaining == []
     assert _FakeAsyncClient.calls
     assert _FakeAsyncClient.calls[0]["url"].endswith("/internal/accounts/1/purge")
-    assert _FakeAsyncClient.calls[0]["headers"]["X-Internal-Token"] == "test-internal-token"
+    expected_token = get_settings().INTERNAL_TOKEN.get_secret_value()
+    assert _FakeAsyncClient.calls[0]["headers"]["X-Internal-Token"] == expected_token
 
 
 async def test_delete_account_purge_failure_is_503_and_keeps_row(
