@@ -150,7 +150,14 @@ class Settings(BaseSettings):
                 "No JWT signing keys configured; generating an ephemeral development key. "
                 "Tokens will not survive a restart."
             )
-            return [SigningKey(kid="dev-ephemeral", alg="RS256", private_key_pem=_generate_dev_key(), active=True)]
+            return [
+                SigningKey(
+                    kid="dev-ephemeral",
+                    alg="RS256",
+                    private_key_pem=_generate_dev_key(),
+                    active=True,
+                )
+            ]
         if not isinstance(payload, list) or not payload:
             raise RuntimeError("JWT_KEYS must be a non-empty JSON list.")
 
@@ -164,10 +171,14 @@ class Settings(BaseSettings):
             if not kid or not alg or not isinstance(pem, str) or not pem.strip():
                 raise RuntimeError("Each JWT key requires kid, alg and private_key_pem.")
             if alg not in _ASYMMETRIC_ALGORITHMS:
-                raise RuntimeError(f"Unsupported JWT algorithm {alg!r}; use an asymmetric algorithm.")
+                raise RuntimeError(
+                    f"Unsupported JWT algorithm {alg!r}; use an asymmetric algorithm."
+                )
             if not self.is_production and "BEGIN" not in pem:
                 raise RuntimeError(f"JWT key {kid!r} does not contain a PEM private key.")
-            keys.append(SigningKey(kid=kid, alg=alg, private_key_pem=pem, active=bool(raw.get("active"))))
+            keys.append(
+                SigningKey(kid=kid, alg=alg, private_key_pem=pem, active=bool(raw.get("active")))
+            )
 
         active = [key for key in keys if key.active]
         if len(active) != 1:

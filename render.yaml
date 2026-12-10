@@ -1,0 +1,151 @@
+# ============================================================================
+# Render Blueprint for transform-identity.
+#
+# Deploys are intentionally manual (`autoDeployTrigger: off`): a deploy happens
+# only when CI/CD explicitly triggers it, matching the transform repository's
+# convention so nothing ships without the quality gates.
+#
+# RELEASE ORDER (see deployment/README.md):
+#   1. Run identity migrations against the shared Postgres
+#      (`preDeployCommand` below does this automatically, before traffic).
+#   2. Deploy this service.
+#   3. Point the gateway's auth routes (/oauth/, /.well-known/, /api/users*,
+#      /api/v1/api-keys) at this service.
+#   4. Deploy transform with the client library + GATEWAY_SHARED_SECRET.
+#
+# POSTGRES / REDIS
+# ----------------
+# This is the SHARED Transform Postgres (the same database transform-api uses).
+# It is intentionally NOT declared here — the database already exists (Neon or
+# Render Postgres). Provide its connection string via the dashboard-managed
+# DATABASE_URL secret. Likewise REDIS_URL for the optional cache/rate-limit
+# backend.
+#
+# If you prefer Render-managed infrastructure instead, either declare an
+# existing database with `fromDatabase` or uncomment the blocks at the bottom
+# and switch the corresponding env vars to `fromDatabase` / `fromService`.
+# ============================================================================
+
+envVarGroups:
+  - name: transform-identity-config
+    envVars:
+      - key: ENVIRONMENT
+        value: production
+      # Migrations run once in preDeployCommand, not in every replica's startup.
+      - key: RUN_MIGRATIONS
+        value: "false"
+      - key: IDENTITY_AUDIENCES
+        value: '["transform-api"]'
+      - key: ACCESS_TOKEN_TTL_SECONDS
+        value: "300"
+      - key: ID_TOKEN_TTL_SECONDS
+        value: "300"
+      - key: REFRESH_TOKEN_TTL_DAYS
+        value: "30"
+      - key: JWT_CLOCK_SKEW_SECONDS
+        value: "30"
+      - key: API_KEY_CACHE_TTL_SECONDS
+        value: "60"
+      - key: API_KEY_NEGATIVE_CACHE_TTL_SECONDS
+        value: "5"
+      - key: INTROSPECTION_CLIENT_ID
+        value: gateway
+      - key: EMAIL_VERIFICATION_REQUIRED
+        value: "true"
+      - key: SESSION_COOKIE_NAME
+        value: __Host-identity_session
+      - key: LOG_LEVEL
+        value: INFO
+
+services:
+  - type: web
+    name: transform-identity
+    runtime: docker
+    # `starter` (not `free`): a free instance spins down and adds ~50s cold
+    # starts to every authentication request. Adjust to your plan.
+    plan: starter
+    region: oregon
+    branch: main
+    autoDeployTrigger: off
+    dockerfilePath: ./deployment/docker/Dockerfile
+    dockerContext: .
+    healthCheckPath: /health
+    # Render injects PORT; the image CMD targets 8100 for Compose. Override the
+    # command here so the same image works on both. (UV_NO_SYNC=1 is baked into
+    # the image, so `uv run` does not re-sync from the network at startup.)
+    dockerCommand: uv run uvicorn transform_identity.main:app --host 0.0.0.0 --port $PORT
+    # Runs before the new version receives traffic. Idempotent Alembic upgrade;
+    # keeps identity migrations ahead of transform's release.
+    preDeployCommand: uv run alembic -c packages/identity/alembic.ini upgrade head
+    envVars:
+      - fromGroup: transform-identity-config
+
+      # --- Required, set in the Render dashboard (never committed) ----------
+      # Shared Transform Postgres.
+      - key: DATABASE_URL
+        sync: false
+      # Optional cache/rate-limit backend (recommended in production).
+      - key: REDIS_URL
+        sync: false
+
+      # Public issuer URL, e.g. https://transform-identity.onrender.com.
+      # Must be the URL clients and transform-api use for discovery/JWKS, and
+      # exactly matches the `iss` claim in issued tokens.
+      - key: IDENTITY_ISSUER
+        sync: false
+      # SPA origins allowed by CORS, e.g. ["https://transform-web.onrender.com"].
+      - key: ALLOWED_ORIGINS
+        sync: false
+      - key: APP_BASE_URL
+        sync: false
+
+      # Signing keys: a JSON list (JWT_KEYS) or a mounted JSON file
+      # (JWT_KEYS_FILE). Generate with scripts/generate_keys.py. Exactly one
+      # key must be active; keep the previous key for verification during a
+      # rotation window.
+      - key: JWT_KEYS
+        sync: false
+      - key: JWT_KEYS_FILE
+        sync: false
+
+      # Gateway trust contract (docs/contracts.md §7). The same value must be
+      # configured on the gateway and on transform-api.
+      - key: GATEWAY_SHARED_SECRET
+        sync: false
+      - key: INTROSPECTION_CLIENT_SECRET
+        sync: false
+      - key: INTERNAL_TOKEN
+        sync: false
+
+      # Session + phone-code signing. Required in production.
+      - key: SESSION_SECRET
+        sync: false
+      - key: PHONE_CODE_SECRET
+        sync: false
+
+      # Identity -> transform internal callbacks (purge / MCP folder scope).
+      - key: TRANSFORM_INTERNAL_BASE_URL
+        sync: false
+
+      # Optional email/SMS transport secrets (EMAIL_BACKEND=smtp|resend and/or
+      # SMS_BACKEND=twilio); list them in the dashboard as needed.
+
+# ---------------------------------------------------------------------------
+# Optional Render-managed data services. Uncomment together with the matching
+# env vars above (replace `sync: false` with the `fromDatabase` / `fromService`
+# block) if you are not reusing Neon + Upstash.
+# ---------------------------------------------------------------------------
+#
+# databases:
+#   - name: transform-shared-db
+#     plan: basic-256mb
+#     region: oregon
+#     databaseName: transform
+#     user: transform
+#
+# services:
+#   - type: redis
+#     name: transform-identity-redis
+#     plan: starter
+#     region: oregon
+#     ipAllowList: []

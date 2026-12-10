@@ -11,7 +11,15 @@ from fastapi.responses import JSONResponse, Response
 from prometheus_client import CONTENT_TYPE_LATEST, generate_latest
 from sqlalchemy import text
 
-from transform_identity.api.routers import api_keys, oidc, pages, users, well_known
+from transform_identity.api.routers import (
+    api_keys,
+    connected_apps,
+    internal,
+    oidc,
+    pages,
+    users,
+    well_known,
+)
 from transform_identity.config import get_settings
 from transform_identity.db import session_scope
 from transform_identity.migrations_runner import initialize_database
@@ -64,10 +72,14 @@ async def unhandled_exception(_: Request, exc: Exception) -> JSONResponse:
 
 
 app.include_router(users.router)
+app.include_router(users.user_alias_router)
 app.include_router(api_keys.router)
 app.include_router(oidc.router)
 app.include_router(well_known.router)
 app.include_router(pages.router)
+app.include_router(connected_apps.oauth_router)
+app.include_router(connected_apps.compat_router)
+app.include_router(internal.router)
 
 
 @app.get("/health", include_in_schema=False)

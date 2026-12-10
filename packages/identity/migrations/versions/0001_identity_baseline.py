@@ -7,7 +7,7 @@ Create Date: 2026-12-10
 
 from __future__ import annotations
 
-from typing import Sequence
+from collections.abc import Sequence
 
 import sqlalchemy as sa
 from alembic import op
@@ -146,7 +146,9 @@ def _adopt_users() -> None:
         "users",
         sa.Column("token_version", sa.Integer(), nullable=False, server_default=sa.text("1")),
     )
-    _add_column("users", sa.Column("deletion_requested_at", sa.DateTime(timezone=True), nullable=True))
+    _add_column(
+        "users", sa.Column("deletion_requested_at", sa.DateTime(timezone=True), nullable=True)
+    )
     _add_index("users", "ix_users_email_verification_token_hash", ["email_verification_token_hash"])
     _add_index("users", "ix_users_password_reset_token_hash", ["password_reset_token_hash"])
     _add_index("users", "ix_users_phone_verification_code_hash", ["phone_verification_code_hash"])
@@ -167,7 +169,9 @@ def _create_api_keys() -> None:
         sa.Column("expires_at", sa.DateTime(timezone=True), nullable=True),
         sa.Column("last_used_at", sa.DateTime(timezone=True), nullable=True),
         sa.Column("revoked_at", sa.DateTime(timezone=True), nullable=True),
-        sa.Column("rate_limit_per_usage", sa.Integer(), nullable=False, server_default=sa.text("100")),
+        sa.Column(
+            "rate_limit_per_usage", sa.Integer(), nullable=False, server_default=sa.text("100")
+        ),
         sa.ForeignKeyConstraint(["user_id"], ["users.id"], ondelete="CASCADE"),
         sa.PrimaryKeyConstraint("id"),
     )

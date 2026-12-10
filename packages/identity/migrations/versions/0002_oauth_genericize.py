@@ -7,7 +7,7 @@ Create Date: 2026-12-10
 
 from __future__ import annotations
 
-from typing import Sequence
+from collections.abc import Sequence
 
 import sqlalchemy as sa
 from alembic import op
@@ -37,9 +37,18 @@ def _columns(table: str) -> set[str]:
     return {column["name"] for column in _inspector().get_columns(table)}
 
 
+def _indexes(table: str) -> set[str]:
+    return {index["name"] for index in _inspector().get_indexes(table)}
+
+
 def _add(table: str, column: sa.Column) -> None:
     if _has(table) and column.name not in _columns(table):
         op.add_column(table, column)
+
+
+def _add_index(table: str, name: str, columns: list[str]) -> None:
+    if _has(table) and name not in _indexes(table):
+        op.create_index(name, table, columns)
 
 
 def upgrade() -> None:
@@ -51,7 +60,11 @@ def upgrade() -> None:
         "oauth_clients",
         sa.Column("is_first_party", sa.Boolean(), nullable=False, server_default=sa.text("false")),
     )
+    # Transform stored the plaintext client secret; identity only reads/verifies a hash.
+    # The column must exist even for adopted rows (legacy values are left untouched).
+    _add("oauth_clients", sa.Column("client_secret_hash", sa.String(length=128), nullable=True))
     _add("oauth_grants", sa.Column("updated_at", sa.DateTime(timezone=True), nullable=True))
+    _add("oauth_grants", sa.Column("paused_at", sa.DateTime(timezone=True), nullable=True))
     _add(
         "oauth_authorization_codes",
         sa.Column(
@@ -63,6 +76,9 @@ def upgrade() -> None:
     )
     _add("oauth_tokens", sa.Column("family_id", sa.String(length=64), nullable=True))
     _add("oauth_tokens", sa.Column("rotated_at", sa.DateTime(timezone=True), nullable=True))
+    # Refresh-token rotation looks a family up by id; the renamed legacy table only indexes
+    # grant_id, so add the index a fresh install gets from ``0001``.
+    _add_index("oauth_tokens", "ix_oauth_tokens_family_id", ["family_id"])
 
 
 def downgrade() -> None:

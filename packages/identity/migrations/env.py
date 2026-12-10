@@ -7,7 +7,6 @@ from logging.config import fileConfig
 from alembic import context
 from sqlalchemy import pool
 from sqlalchemy.ext.asyncio import async_engine_from_config
-
 from transform_identity import models  # noqa: F401
 from transform_identity.db import Base, normalize_database_url, resolve_database_url
 
@@ -20,11 +19,24 @@ target_metadata = Base.metadata
 
 
 def _database_url() -> str:
+    configured = config.get_main_option("sqlalchemy.url")
+    usable_configured = (
+        configured if configured and not configured.startswith("driver://") else None
+    )
+
+    # A ``Config`` built in code (``config_file_name is None``) carries the authoritative
+    # URL: callers such as ``migrations_runner`` and the migration tests set
+    # ``sqlalchemy.url`` explicitly. This must win over ``DATABASE_URL`` so a test (or a
+    # one-shot job) can target a specific database. CLI runs load ``alembic.ini`` -- whose
+    # ``sqlalchemy.url`` is only a placeholder -- so there the environment remains the
+    # source of truth.
+    if config.config_file_name is None and usable_configured is not None:
+        return normalize_database_url(usable_configured)
+
     if os.getenv("DATABASE_URL"):
         return normalize_database_url(os.environ["DATABASE_URL"])
-    configured = config.get_main_option("sqlalchemy.url")
-    if configured and not configured.startswith("driver://"):
-        return normalize_database_url(configured)
+    if usable_configured is not None:
+        return normalize_database_url(usable_configured)
     return resolve_database_url()
 
 

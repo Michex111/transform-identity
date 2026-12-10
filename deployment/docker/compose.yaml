@@ -1,0 +1,155 @@
+# ============================================================================
+# LOCAL development / integration stack for transform-identity.
+#
+#   docker compose -f deployment/docker/compose.yaml up --build
+#
+#   gateway  http://localhost:8080   (nginx; routes to identity + transform-api)
+#   identity http://localhost:8100   (FastAPI, published for OIDC discovery)
+#   postgres/redis                   (published on 127.0.0.1 only)
+#
+# The optional transform-api integration overlay lives in
+# compose.integration.yaml; see deployment/README.md.
+#
+# ----------------------------------------------------------------------------
+# BEFORE USING THIS ANYWHERE BUT A TRUSTED LOCAL MACHINE, change:
+#
+#   1. Secrets — every value below is an *interpolation default* and is safe
+#      only locally. Set these in your shell / a compose --env-file, never in
+#      git: POSTGRES_PASSWORD, GATEWAY_SHARED_SECRET,
+#      INTROSPECTION_CLIENT_SECRET (+ matching INTROSPECTION_BASIC_AUTH),
+#      SESSION_SECRET, PHONE_CODE_SECRET, JWT_KEYS/JWT_KEYS_FILE.
+#      The root `.env` (gitignored, see ../.env.example) supplies the rest of
+#      the identity config via env_file.
+#   2. Port publishing — Postgres/Redis are bound to 127.0.0.1. Do not widen
+#      that on a shared host.
+#   3. RUN_MIGRATIONS — enabled here for one-shot local convenience. In
+#      production run migrations as a separate release step and set it false
+#      so N replicas do not race the same upgrade.
+#   4. Image tags — pinned to exact/minor versions below; pin by digest for
+#      full reproducibility.
+#   5. nginx — the official image runs a root master that binds :80 and drops
+#      workers to `nginx`. If a fully non-root gateway is required, use
+#      nginx-unprivileged, listen on :8080 in-container, and publish
+#      8080:8080 (update deployment/README.md).
+# ============================================================================
+
+services:
+  postgres:
+    image: postgres:16.10-alpine
+    container_name: transform-identity-postgres
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-transform}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-transform_secret}
+      POSTGRES_DB: ${POSTGRES_DB:-transform}
+    ports:
+      # Host-only: do not expose a datastore on a shared network.
+      - "127.0.0.1:5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-transform} -d ${POSTGRES_DB:-transform}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+      start_period: 5s
+    restart: unless-stopped
+    networks:
+      - gateway
+
+  redis:
+    image: redis:7.4-alpine
+    container_name: transform-identity-redis
+    command: ["redis-server", "--appendonly", "yes"]
+    ports:
+      - "127.0.0.1:6379:6379"
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    restart: unless-stopped
+    networks:
+      - gateway
+
+  identity:
+    build:
+      context: ../../
+      dockerfile: deployment/docker/Dockerfile
+    image: transform-identity:local
+    container_name: transform-identity
+    env_file:
+      # Gitignored. Copy ../.env.example to .env first. `required: false` keeps
+      # `docker compose config` working on a fresh checkout.
+      - path: ../../.env
+        required: false
+    environment:
+      # In-network service hostnames override any `localhost` values from .env.
+      # The *_ override names avoid clashing with the service's own env_file.
+      DATABASE_URL: ${IDENTITY_DATABASE_URL:-postgresql+asyncpg://transform:transform_secret@postgres:5432/transform}
+      REDIS_URL: ${IDENTITY_REDIS_URL:-redis://redis:6379/0}
+      # Local convenience: run Alembic on startup. Set false in production and
+      # run migrations as a dedicated release step.
+      RUN_MIGRATIONS: ${RUN_MIGRATIONS:-true}
+      # Gateway contract values. Both identity and nginx read the SAME
+      # interpolation variable so they can never disagree.
+      GATEWAY_SHARED_SECRET: ${GATEWAY_SHARED_SECRET:-change-me-too}
+      INTROSPECTION_CLIENT_ID: ${INTROSPECTION_CLIENT_ID:-gateway}
+      INTROSPECTION_CLIENT_SECRET: ${INTROSPECTION_CLIENT_SECRET:-change-me}
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    ports:
+      # Published so the browser can reach the issuer discover/JWKS endpoints
+      # directly when IDENTITY_ISSUER points at localhost:8100.
+      - "127.0.0.1:8100:8100"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8100/health', timeout=4)"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 30s
+    stop_grace_period: 30s
+    restart: unless-stopped
+    networks:
+      - gateway
+
+  nginx:
+    image: nginx:1.31.11-alpine
+    container_name: transform-identity-gateway
+    ports:
+      - "8080:80"
+    volumes:
+      # Static main config + route snippets + upstreams.
+      - ../nginx/nginx.conf:/etc/nginx/nginx.conf:ro
+      - ../nginx/conf.d/identity.conf:/etc/nginx/conf.d/identity.conf:ro
+      - ../nginx/conf.d/transform.conf:/etc/nginx/conf.d/transform.conf:ro
+      - ../nginx/conf.d/upstreams.conf:/etc/nginx/conf.d/upstreams.conf:ro
+      # njs access handler that parses the introspection JSON body.
+      - ../nginx/njs/introspect.js:/etc/nginx/njs/introspect.js:ro
+      # Secret-bearing file is rendered by the image's envsubst entrypoint.
+      - ../nginx/conf.d/auth_request.conf:/etc/nginx/templates/auth_request.conf.template:ro
+    environment:
+      # Must match identity's GATEWAY_SHARED_SECRET.
+      GATEWAY_SHARED_SECRET: ${GATEWAY_SHARED_SECRET:-change-me-too}
+      # base64("gateway:change-me") — recompute if you change the
+      # introspection client secret:
+      #   printf '%s:%s' "$INTROSPECTION_CLIENT_ID" "$INTROSPECTION_CLIENT_SECRET" | base64 -w0
+      INTROSPECTION_BASIC_AUTH: ${INTROSPECTION_BASIC_AUTH:-Z2F0ZXdheTpjaGFuZ2UtbWU=}
+    depends_on:
+      identity:
+        condition: service_healthy
+    restart: unless-stopped
+    networks:
+      - gateway
+
+volumes:
+  postgres_data:
+  redis_data:
+
+networks:
+  gateway:
+    driver: bridge

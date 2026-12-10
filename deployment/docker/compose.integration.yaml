@@ -1,0 +1,137 @@
+# ============================================================================
+# OPTIONAL integration overlay: add the real transform-api to the identity
+# stack so the full gateway path can be exercised end to end.
+#
+#   docker compose \
+#     -f deployment/docker/compose.yaml \
+#     -f deployment/docker/compose.integration.yaml \
+#     up --build
+#
+# PATH ASSUMPTION
+# ---------------
+# This file assumes the `transform` repository is a SIBLING of this repository:
+#
+#   <parent>/
+#     transform-identity/   <- this repo (compose file lives here)
+#     transform/            <- the resource API build context
+#
+# Compose resolves `build.context` relative to this compose file's directory
+# (deployment/docker), so the sibling repo is `../../../transform`. (The
+# workstream brief wrote `../../transform`; that resolves to
+# `transform-identity/transform` and does not exist.) Override with
+# TRANSFORM_REPO_CONTEXT if your layout differs.
+#
+# The nginx upstream is `api:8000` (deployment/nginx/conf.d/upstreams.conf), so
+# the service is given the network alias `api` in addition to its real name
+# `transform-api`.
+#
+# WHY OVERRIDE IDENTITY_ISSUER
+# ----------------------------
+# Access tokens minted by identity carry `iss=<IDENTITY_ISSUER>`, and the
+# transform client library fetches JWKS from the same issuer base. Inside the
+# compose network the transform-api container cannot reach `localhost:8100`, so
+# both services are pinned to `http://identity:8100`. Browser/SPA flows should
+# instead use a publicly reachable issuer (e.g. http://localhost:8080) via an
+# explicit `IDENTITY_ISSUER` override.
+#
+# OBJECT STORAGE
+# --------------
+# transform's converter/file features also need object storage and often MinIO.
+# They are intentionally NOT part of this overlay: pass the transform service's
+# real S3/B2 credentials through its env file, or add MinIO below.
+# ============================================================================
+
+services:
+  # --------------------------------------------------------------------------
+  # Identity: make the in-network issuer and internal-call target explicit so
+  # tokens issued here validate inside the transform-api container.
+  # --------------------------------------------------------------------------
+  identity:
+    environment:
+      IDENTITY_ISSUER: ${INTEGRATION_IDENTITY_ISSUER:-http://identity:8100}
+      # Identity -> transform internal callbacks (purge, MCP folder scope).
+      TRANSFORM_INTERNAL_BASE_URL: ${TRANSFORM_INTERNAL_BASE_URL:-http://transform-api:8000}
+      INTERNAL_TOKEN: ${INTERNAL_TOKEN:-change-me-internal}
+      # Keep this in lockstep with the nginx gateway.
+      GATEWAY_SHARED_SECRET: ${GATEWAY_SHARED_SECRET:-change-me-too}
+
+  # --------------------------------------------------------------------------
+  # transform-api — the real resource API, built from the sibling repository.
+  # --------------------------------------------------------------------------
+  transform-api:
+    build:
+      context: ${TRANSFORM_REPO_CONTEXT:-../../../transform}
+      dockerfile: deployment/docker/worker.Dockerfile
+    image: transform-api:local
+    container_name: transform-api
+    command: uv run uvicorn src.presentation.api.main:app --host 0.0.0.0 --port 8000
+    env_file:
+      # transform's own gitignored config (S3/B2, email, etc.), if present.
+      - path: ../../transform/.env
+        required: false
+    environment:
+      # Shared Postgres. The transform service owns its own tables; identity
+      # owns users/api_keys/oauth_* (docs/contracts.md §9).
+      DATABASE_URL: ${TRANSFORM_DATABASE_URL:-postgresql+asyncpg://transform:transform_secret@postgres:5432/transform}
+      REDIS_URL: ${TRANSFORM_REDIS_URL:-redis://redis:6379/0}
+
+      # --- Identity integration contract (shared with the identity service) --
+      IDENTITY_ISSUER: ${INTEGRATION_IDENTITY_ISSUER:-http://identity:8100}
+      IDENTITY_AUDIENCES: ${IDENTITY_AUDIENCES:-["transform-api"]}
+      # The client library trusts X-Auth-* only when this matches.
+      GATEWAY_SHARED_SECRET: ${GATEWAY_SHARED_SECRET:-change-me-too}
+      # Optional direct introspection from the client library.
+      INTROSPECTION_CLIENT_ID: ${INTROSPECTION_CLIENT_ID:-gateway}
+      INTROSPECTION_CLIENT_SECRET: ${INTROSPECTION_CLIENT_SECRET:-change-me}
+      # Identity -> transform internal callbacks authenticate with this.
+      INTERNAL_TOKEN: ${INTERNAL_TOKEN:-change-me-internal}
+    depends_on:
+      postgres:
+        condition: service_healthy
+      identity:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:8000:8000"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=4)"]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+      start_period: 45s
+    stop_grace_period: 60s
+    restart: unless-stopped
+    networks:
+      gateway:
+        aliases:
+          # nginx `upstream api_backend { server api:8000 resolve; }`
+          - api
+
+  # --------------------------------------------------------------------------
+  # Gateway: now that `api` exists, /api/ and /mcp have a real upstream.
+  # --------------------------------------------------------------------------
+  nginx:
+    depends_on:
+      identity:
+        condition: service_healthy
+      transform-api:
+        condition: service_healthy
+
+# To enable a local object store for transform, uncomment (and wire the
+# transform service's S3_* / B2_* variables to it):
+#
+#   minio:
+#     image: minio/minio:RELEASE.2025-04-22T22-12-26Z
+#     command: server /data --console-address ":9001"
+#     environment:
+#       MINIO_ROOT_USER: ${MINIO_ROOT_USER:-minioadmin}
+#       MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:-minioadmin}
+#     volumes:
+#       - minio_data:/data
+#     ports:
+#       - "127.0.0.1:9000:9000"
+#       - "127.0.0.1:9001:9001"
+#     networks:
+#       - gateway
+#
+# volumes:
+#   minio_data:

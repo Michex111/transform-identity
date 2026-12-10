@@ -55,7 +55,7 @@ def generate_verification_code() -> str:
 
 
 def hash_verification_code(code: str, *, secret: str, user_id: int) -> str:
-    message = f"{user_id}:{code}".encode("utf-8")
+    message = f"{user_id}:{code}".encode()
     return hmac.new(secret.encode("utf-8"), message, hashlib.sha256).hexdigest()
 
 

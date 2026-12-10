@@ -1,0 +1,118 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Authorize application · Transform</title>
+  <style>
+    :root { color-scheme: light; }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0; min-height: 100vh; display: flex; align-items: center;
+      justify-content: center; padding: 1.5rem;
+      font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+      background: #f4f5f7; color: #1c1e21;
+    }
+    main {
+      width: 100%; max-width: 30rem; background: #fff; padding: 2rem;
+      border-radius: 0.75rem; border: 1px solid #e2e4e8;
+      box-shadow: 0 8px 30px rgba(20, 24, 31, 0.06);
+    }
+    h1 { font-size: 1.35rem; margin: 0 0 0.35rem; }
+    .client { font-weight: 700; color: #1f4fd8; }
+    .lede { color: #5b616b; margin: 0 0 1.25rem; line-height: 1.5; }
+    fieldset { border: 1px solid #e2e4e8; border-radius: 0.5rem; padding: 0.9rem 1rem; margin: 0 0 1.1rem; }
+    legend { font-weight: 700; padding: 0 0.35rem; }
+    .scope { display: flex; align-items: flex-start; gap: 0.6rem; padding: 0.4rem 0; }
+    .scope input { margin-top: 0.2rem; }
+    .scope-name { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0.85rem; }
+    .scope-desc { color: #5b616b; font-size: 0.88rem; }
+    .folder-note { color: #5b616b; font-size: 0.9rem; line-height: 1.5; }
+    .folder-note a { color: #1f4fd8; }
+    .actions { display: flex; gap: 0.75rem; }
+    .actions button {
+      flex: 1; padding: 0.7rem; border-radius: 0.4rem; font-size: 1rem;
+      font-weight: 600; cursor: pointer; border: 1px solid transparent;
+    }
+    .approve { background: #1f4fd8; color: #fff; }
+    .approve:hover { background: #1a43b8; }
+    .deny { background: #fff; color: #8a1f1f; border-color: #e0b4b4; }
+    .deny:hover { background: #fdf3f3; }
+    .alert {
+      background: #fdecec; color: #8a1f1f; border: 1px solid #f3c2c2;
+      border-radius: 0.4rem; padding: 0.7rem 0.85rem; margin-bottom: 1rem; font-size: 0.92rem;
+    }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>Authorize <span class="client">{{ client_name }}</span></h1>
+    <p class="lede">This application is asking to act on your Transform account with the
+      permissions below.</p>
+    {% if error %}<div class="alert" role="alert">{{ error }}</div>{% endif %}
+    <form method="post" action="/oauth/authorize">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      <input type="hidden" name="client_id" value="{{ client_id }}">
+      <input type="hidden" name="redirect_uri" value="{{ redirect_uri }}">
+      <input type="hidden" name="response_type" value="code">
+      <input type="hidden" name="code_challenge" value="{{ code_challenge }}">
+      <input type="hidden" name="code_challenge_method" value="S256">
+      <input type="hidden" name="state" value="{{ state }}">
+      <input type="hidden" name="resource" value="{{ resource }}">
+      <input type="hidden" name="nonce" value="{{ nonce }}">
+      <input type="hidden" name="requested_scope" value="{{ requested_scope }}">
+
+      <fieldset>
+        <legend>Permissions</legend>
+        {% for scope in scopes %}
+        <div class="scope">
+          <input id="scope-{{ loop.index }}" type="checkbox" name="scope"
+                 value="{{ scope.name }}" checked>
+          <label for="scope-{{ loop.index }}">
+            <span class="scope-name">{{ scope.name }}</span><br>
+            <span class="scope-desc">{{ scope.description }}</span>
+          </label>
+        </div>
+        {% endfor %}
+      </fieldset>
+
+      <fieldset>
+        <legend>Folder access</legend>
+        <p class="folder-note">Choose whether this application can reach your whole Drive or
+          only one folder. Folder-level policy is enforced by Transform.</p>
+        <div class="scope">
+          <input id="folder-all" type="radio" name="folder_access" value="ALL"
+                 {% if folders|length == 0 %}checked{% else %}checked{% endif %}>
+          <label for="folder-all">All folders</label>
+        </div>
+        {% if folders %}
+        <div class="scope">
+          <input id="folder-one" type="radio" name="folder_access" value="FOLDER">
+          <label for="folder-one">
+            Only one folder
+            <select name="folder_id" aria-label="Folder to allow">
+              {% for folder in folders %}
+              <option value="{{ folder.id }}">{{ folder.name }}</option>
+              {% endfor %}
+            </select>
+          </label>
+        </div>
+        {% endif %}
+        <div class="scope">
+          <label for="history-scope">Conversion history:
+            <select id="history-scope" name="history_scope">
+              <option value="AGENT" selected>Only conversions it started</option>
+              <option value="ALL">My entire conversion history</option>
+            </select>
+          </label>
+        </div>
+      </fieldset>
+
+      <div class="actions">
+        <button class="deny" type="submit" name="decision" value="deny">Deny</button>
+        <button class="approve" type="submit" name="decision" value="approve">Allow</button>
+      </div>
+    </form>
+  </main>
+</body>
+</html>

@@ -34,7 +34,9 @@ class UserModel(Base):
     email_verified: Mapped[bool] = mapped_column(
         Boolean, nullable=False, default=False, server_default="false"
     )
-    email_verified_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    email_verified_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
     email_verification_token_hash: Mapped[str | None] = mapped_column(
         String(64), nullable=True, index=True
     )
@@ -59,13 +61,17 @@ class UserModel(Base):
     last_name: Mapped[str | None] = mapped_column(String(50), nullable=True)
     avatar_data: Mapped[bytes | None] = mapped_column(LargeBinary, nullable=True)
     avatar_content_type: Mapped[str | None] = mapped_column(String(50), nullable=True)
-    avatar_updated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    avatar_updated_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
 
     phone_number: Mapped[str | None] = mapped_column(String(20), nullable=True, unique=True)
     phone_verified: Mapped[bool] = mapped_column(
         Boolean, nullable=False, default=False, server_default="false"
     )
-    phone_verified_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    phone_verified_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
     phone_verification_code_hash: Mapped[str | None] = mapped_column(
         String(64), nullable=True, index=True
     )

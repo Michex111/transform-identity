@@ -7,7 +7,7 @@ import time
 import uuid
 from dataclasses import dataclass
 from functools import lru_cache
-from typing import Any
+from typing import Any, cast
 
 import jwt
 from cryptography.hazmat.primitives import serialization
@@ -65,15 +65,15 @@ class JWTService:
             self._algorithms[key.kid] = key.alg
             public = private.public_key()
             public_jwk = (
-                json.loads(RSAAlgorithm.to_jwk(public))
+                json.loads(RSAAlgorithm.to_jwk(cast(rsa.RSAPublicKey, public)))
                 if isinstance(private, rsa.RSAPrivateKey)
-                else json.loads(ECAlgorithm.to_jwk(public))
+                else json.loads(ECAlgorithm.to_jwk(cast(ec.EllipticCurvePublicKey, public)))
             )
             public_jwk.update({"kid": key.kid, "use": "sig", "alg": key.alg})
             self._jwks.append(public_jwk)
 
     @classmethod
-    def from_settings(cls) -> "JWTService":
+    def from_settings(cls) -> JWTService:
         settings = get_settings()
         return cls(
             keys=settings.load_signing_keys(),
@@ -96,7 +96,9 @@ class JWTService:
             headers={"kid": self.active_kid},
         )
 
-    def _base_claims(self, *, user_id: int, token_use: str, ttl: int, **extra: Any) -> dict[str, Any]:
+    def _base_claims(
+        self, *, user_id: int, token_use: str, ttl: int, **extra: Any
+    ) -> dict[str, Any]:
         now = int(time.time())
         claims: dict[str, Any] = {
             "iss": self.issuer,
@@ -121,6 +123,7 @@ class JWTService:
         client_id: str,
         audience: str | None = None,
         token_version: int = 1,
+        grant_id: str | None = None,
     ) -> IssuedJWT:
         claims = self._base_claims(
             user_id=user_id,
@@ -133,6 +136,7 @@ class JWTService:
             email=email,
             email_verified=email_verified,
             tv=token_version,
+            grant_id=grant_id,
         )
         return IssuedJWT(token=self._sign(claims), claims=claims)
 

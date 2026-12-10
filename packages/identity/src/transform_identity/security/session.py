@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from itsdangerous import BadSignature, SignatureExpired, URLSafeTimedSerializer
+from itsdangerous import BadSignature, URLSafeTimedSerializer
 
 from transform_identity.config import get_settings
 
@@ -23,7 +23,7 @@ class SessionSigner:
         self.max_age_seconds = max_age_seconds
 
     @classmethod
-    def from_settings(cls) -> "SessionSigner":
+    def from_settings(cls) -> SessionSigner:
         settings = get_settings()
         return cls(
             settings.SESSION_SECRET.get_secret_value(),
@@ -36,7 +36,7 @@ class SessionSigner:
     def loads(self, value: str) -> SessionData | None:
         try:
             payload = self._serializer.loads(value, max_age=self.max_age_seconds)
-        except (BadSignature, SignatureExpired):
+        except BadSignature:
             return None
         if not isinstance(payload, dict):
             return None
