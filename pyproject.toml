@@ -1,0 +1,44 @@
+[project]
+name = "transform-identity-workspace"
+version = "0.1.0"
+description = "Workspace for the Transform identity service and client library"
+requires-python = ">=3.11"
+dependencies = []
+
+[tool.uv.workspace]
+members = ["packages/identity", "packages/client"]
+
+[tool.uv.sources]
+transform-identity-client = { workspace = true }
+
+[dependency-groups]
+dev = [
+  "aiosqlite>=0.20",
+  "httpx>=0.27",
+  "pytest>=8.2",
+  "pytest-asyncio>=0.24",
+  "pyrefly>=1.3.2",
+  "ruff>=0.7",
+]
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+testpaths = ["packages/identity/tests", "packages/client/tests"]
+pythonpath = ["packages/identity/src", "packages/client/src"]
+filterwarnings = [
+  "error::DeprecationWarning:transform_identity.*",
+]
+
+[tool.ruff]
+line-length = 100
+target-version = "py311"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "ASYNC"]
+ignore = ["B008"]
+
+[tool.pyrefly]
+project-includes = ["packages"]
+project-excludes = ["**/.venv/**", "**/__pycache__/**", "**/migrations/versions/**"]
+search-path = ["packages/identity/src", "packages/client/src"]

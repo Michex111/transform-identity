@@ -1,0 +1,18 @@
+[project]
+name = "transform-identity-client"
+version = "0.1.0"
+description = "JWKS-based token verification and introspection client for Transform identity"
+requires-python = ">=3.11"
+dependencies = [
+  "fastapi>=0.115",
+  "httpx>=0.27",
+  "pydantic>=2.7",
+  "pyjwt[crypto]>=2.9",
+]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/transform_identity_client"]
