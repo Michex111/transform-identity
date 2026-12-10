@@ -65,6 +65,13 @@ envVarGroups:
         generateValue: true
       - key: INTROSPECTION_CLIENT_SECRET
         generateValue: true
+      # Generated here and then copied into transform-api (and the gateway when
+      # one is introduced). They must be the same value on both sides, which is
+      # why they are not treated as per-service secrets.
+      - key: GATEWAY_SHARED_SECRET
+        generateValue: true
+      - key: INTERNAL_TOKEN
+        generateValue: true
 
 services:
   - type: web
@@ -99,32 +106,22 @@ services:
       - key: JWT_KEYS
         sync: false
 
-      # --- Optional overrides ---------------------------------------------
-      # Cache / rate-limit backend (recommended; the service falls back to an
-      # in-process limiter without it).
-      - key: REDIS_URL
-        sync: false
-      # Defaults to RENDER_EXTERNAL_URL, which is the right value on Render.
-      # Set it only when identity is served from a custom domain.
-      - key: IDENTITY_ISSUER
-        sync: false
-      # SPA origins allowed by CORS. Defaults are development origins, so set
-      # this to the real SPA origin(s) before pointing the SPA at identity.
-      - key: ALLOWED_ORIGINS
-        sync: false
-      - key: APP_BASE_URL
-        sync: false
-      # Gateway trust contract (docs/contracts.md §7). Must match the gateway
-      # and transform-api. Leave unset until the gateway is introduced; the API
-      # logs a warning and still accepts bearer JWTs.
-      - key: GATEWAY_SHARED_SECRET
-        sync: false
-      # Protects /internal/*. Must match transform-api's INTERNAL_TOKEN.
-      - key: INTERNAL_TOKEN
-        sync: false
-      # Identity -> transform callbacks (account purge, MCP folder scope).
-      - key: TRANSFORM_INTERNAL_BASE_URL
-        sync: false
+      # --- Optional overrides (add these in the dashboard when needed) -----
+      # Not listed as blueprint variables on purpose: every `sync: false` entry
+      # is a value Render asks for during the initial sync, and these four are
+      # not needed to boot. Add them later under Environment in the dashboard.
+      #
+      #   REDIS_URL                 cache + cross-replica rate limiting.
+      #                             Without it the limiter is per-process.
+      #   IDENTITY_ISSUER           only for a custom domain. Blank derives the
+      #                             value from RENDER_EXTERNAL_URL.
+      #   ALLOWED_ORIGINS           JSON list of SPA origins, e.g.
+      #                             ["https://transform-web.onrender.com"].
+      #                             Required before the SPA calls identity
+      #                             cross-origin; the default is localhost.
+      #   APP_BASE_URL              SPA origin used in verification emails.
+      #   TRANSFORM_INTERNAL_BASE_URL  identity -> transform callbacks
+      #                             (account purge, MCP folder scope).
 
       # Optional email/SMS transport secrets (EMAIL_BACKEND=smtp|resend and/or
       # SMS_BACKEND=twilio); list them in the dashboard as needed.
