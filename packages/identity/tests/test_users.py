@@ -345,8 +345,11 @@ async def test_delete_account_success_purges_then_removes_row(
     assert remaining == []
     assert _FakeAsyncClient.calls
     assert _FakeAsyncClient.calls[0]["url"].endswith("/internal/accounts/1/purge")
-    expected_token = get_settings().INTERNAL_TOKEN.get_secret_value()
-    assert _FakeAsyncClient.calls[0]["headers"]["X-Internal-Token"] == expected_token
+    configured = get_settings().INTERNAL_TOKEN
+    assert configured is not None
+    assert _FakeAsyncClient.calls[0]["headers"]["X-Internal-Token"] == (
+        configured.get_secret_value()
+    )
 
 
 async def test_delete_account_purge_failure_is_503_and_keeps_row(

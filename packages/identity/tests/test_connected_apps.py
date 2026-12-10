@@ -111,10 +111,11 @@ async def test_internal_api_key_count_ignores_expired_and_revoked(
     denied = await client.get(f"/internal/users/{user.id}/api-key-count")
     assert denied.status_code == 401
 
-    internal_token = get_settings().INTERNAL_TOKEN.get_secret_value()
+    configured = get_settings().INTERNAL_TOKEN
+    assert configured is not None
     response = await client.get(
         f"/internal/users/{user.id}/api-key-count",
-        headers={"X-Internal-Token": internal_token},
+        headers={"X-Internal-Token": configured.get_secret_value()},
     )
     assert response.status_code == 200
     assert response.json() == {"active": 1}
@@ -150,10 +151,9 @@ async def test_paused_grant_is_inactive_at_introspection(
         grant_id="grant-pause",
     ).token
     settings = get_settings()
-    credentials = (
-        f"{settings.INTROSPECTION_CLIENT_ID}:"
-        f"{settings.INTROSPECTION_CLIENT_SECRET.get_secret_value()}"
-    )
+    secret = settings.INTROSPECTION_CLIENT_SECRET
+    assert secret is not None
+    credentials = f"{settings.INTROSPECTION_CLIENT_ID}:{secret.get_secret_value()}"
     basic = base64.b64encode(credentials.encode()).decode()
 
     response = await client.post(
