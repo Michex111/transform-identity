@@ -223,9 +223,45 @@ def _indexed_column_sets(
 
 def _revision(db_path: Path) -> str:
     with sqlite3.connect(db_path) as connection:
-        row = connection.execute("SELECT version_num FROM alembic_version").fetchone()
+        row = connection.execute(
+            "SELECT version_num FROM identity_alembic_version"
+        ).fetchone()
     assert row is not None
     return row[0]
+
+
+def test_identity_uses_its_own_version_table(tmp_path: Path) -> None:
+    """A shared database must be able to hold transform's chain too.
+
+    Both services write their revision into ``alembic_version`` by default. On
+    the shared Postgres the two chains collide: each aborts with "Can't locate
+    revision" because the other's ids are not in its script directory.
+    """
+    db_path = tmp_path / "shared.db"
+
+    # Simulate transform having already stamped its own chain.
+    with sqlite3.connect(db_path) as connection:
+        connection.execute("CREATE TABLE alembic_version (version_num VARCHAR(32) NOT NULL)")
+        connection.execute(
+            "INSERT INTO alembic_version (version_num) VALUES ("
+            "'0034_drop_cross_service_user_fks')"
+        )
+
+    _upgrade(db_path)
+
+    with sqlite3.connect(db_path) as connection:
+        tables = {
+            row[0]
+            for row in connection.execute(
+                "SELECT name FROM sqlite_master WHERE type='table'"
+            )
+        }
+        transform_revision = connection.execute(
+            "SELECT version_num FROM alembic_version"
+        ).fetchone()
+    assert "identity_alembic_version" in tables
+    # Identity never rewrote the other chain's state.
+    assert transform_revision == ("0034_drop_cross_service_user_fks",)
 
 
 def test_fresh_database_creates_identity_schema(tmp_path: Path) -> None:
@@ -374,7 +410,7 @@ def test_repeated_upgrade_head_is_a_noop(tmp_path: Path) -> None:
         with sqlite3.connect(db_path) as connection:
             return {
                 table: connection.execute(f"SELECT count(*) FROM {table}").fetchone()[0]
-                for table in (*IDENTITY_TABLES, "alembic_version")
+                for table in (*IDENTITY_TABLES, "identity_alembic_version")
             }
 
     before = snapshot()
