@@ -17,6 +17,14 @@ if config.config_file_name is not None:
 
 target_metadata = Base.metadata
 
+#: Alembic records applied revisions in one table per chain. When identity and
+#: transform share a database — the configuration Render documents, where
+#: identity adopts transform's existing ``users``/``api_keys`` rows — a shared
+#: ``alembic_version`` cannot hold both chains: each service would read the
+#: other's revision id and abort with "Can't locate revision". Identity
+#: therefore keeps its own row in its own table and never touches transform's.
+VERSION_TABLE = "identity_alembic_version"
+
 
 def _database_url() -> str:
     configured = config.get_main_option("sqlalchemy.url")
@@ -48,6 +56,7 @@ def run_migrations_offline() -> None:
         dialect_opts={"paramstyle": "named"},
         compare_type=True,
         render_as_batch=True,
+        version_table=VERSION_TABLE,
     )
     with context.begin_transaction():
         context.run_migrations()
@@ -59,6 +68,7 @@ def do_run_migrations(connection) -> None:
         target_metadata=target_metadata,
         compare_type=True,
         render_as_batch=True,
+        version_table=VERSION_TABLE,
     )
     with context.begin_transaction():
         context.run_migrations()
