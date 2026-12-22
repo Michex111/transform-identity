@@ -96,6 +96,7 @@ async def register_user(
         settings=settings,
         email_sender=email_sender,
         respect_cooldown=False,
+        app=payload.app,
     )
     return users.user_response(user)
 
@@ -175,6 +176,7 @@ async def resend_verification_email(
         email=payload.email,
         settings=get_settings(),
         email_sender=email_sender,
+        app=payload.app,
     )
     return {"message": email_verification.RESEND_ACCEPTED_MESSAGE}
 
@@ -190,6 +192,7 @@ async def forgot_password(
         email=payload.email,
         settings=get_settings(),
         email_sender=email_sender,
+        app=payload.app,
     )
     return {"message": password_reset.FORGOT_PASSWORD_ACCEPTED_MESSAGE}
 

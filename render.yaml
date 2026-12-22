@@ -131,6 +131,7 @@ services:
       #                             Required before the SPA calls identity
       #                             cross-origin; the default is localhost.
       #   APP_BASE_URL              SPA origin used in verification emails.
+      #   APP_LINK_URLS             JSON object of other apps' origins, e.g. {"deploy":"https://..."}.
       #   TRANSFORM_INTERNAL_BASE_URL  identity -> transform callbacks
       #                             (account purge, MCP folder scope).
 

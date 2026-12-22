@@ -16,6 +16,8 @@ class UserCreateRequest(BaseModel):
     #: them, and the UI is where "please tell us your name" belongs.
     first_name: str | None = Field(default=None, max_length=50)
     last_name: str | None = Field(default=None, max_length=50)
+    #: Which app's pages the confirmation email should link to (see APP_LINK_URLS).
+    app: str | None = Field(default=None, max_length=40)
 
 
 class UserResponse(BaseModel):
@@ -200,6 +202,7 @@ class ResendVerificationRequest(BaseModel):
     """
 
     email: str = Field(min_length=3, max_length=255)
+    app: str | None = Field(default=None, max_length=40)
 
 
 class ForgotPasswordRequest(BaseModel):
@@ -216,6 +219,7 @@ class ForgotPasswordRequest(BaseModel):
     """
 
     email: str = Field(min_length=3, max_length=255)
+    app: str | None = Field(default=None, max_length=40)
 
 
 class ResetPasswordRequest(BaseModel):

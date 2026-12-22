@@ -39,6 +39,10 @@ class Settings(BaseSettings):
 
     ENVIRONMENT: str = "development"
     APP_BASE_URL: str = "http://localhost:5173"
+    #: Other apps that show their own sign-up and reset pages, by name: emails they ask for link
+    #: to their address instead of APP_BASE_URL. A JSON object, e.g.
+    #: ``{"deploy": "https://deploy.example.com"}``. Only these addresses are ever used.
+    APP_LINK_URLS: dict[str, str] = Field(default_factory=dict)
     # The public origin that appears in ``iss`` and in discovery. Left blank it
     # resolves from ``RENDER_EXTERNAL_URL`` (injected by Render) and otherwise
     # falls back to the development port. Resolving it automatically matters on
@@ -119,6 +123,16 @@ class Settings(BaseSettings):
             object.__setattr__(
                 self, "IDENTITY_ISSUER", (render_url or "http://localhost:8100").rstrip("/")
             )
+        # A browser drops a ``__Host-`` cookie that is not ``Secure``, and the cookie is only Secure
+        # over https. Keeping the prefix on a plain-http install makes sign-in loop back to itself.
+        if not self.IDENTITY_ISSUER.startswith("https://"):
+            object.__setattr__(
+                self, "SESSION_COOKIE_NAME", self.SESSION_COOKIE_NAME.removeprefix("__Host-")
+            )
+
+    def app_base_url_for(self, app: str | None) -> str:
+        """Where an email's link should open. An unknown name gets the default."""
+        return self.APP_LINK_URLS.get(app or "", self.APP_BASE_URL)
 
     @property
     def is_production(self) -> bool:
