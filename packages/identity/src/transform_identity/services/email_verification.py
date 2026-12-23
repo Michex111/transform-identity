@@ -50,6 +50,7 @@ async def issue_and_send_verification_email(
     settings: Settings,
     email_sender: EmailPort,
     respect_cooldown: bool,
+    app: str | None = None,
 ) -> bool:
     """Mint a verification token and email it. Returns True when handed off.
 
@@ -70,12 +71,13 @@ async def issue_and_send_verification_email(
     user.email_verification_expires_at = token.expires_at
     await db.commit()
 
+    base_url = settings.app_base_url_for(app)
     message = build_verification_email(
         to=user.email,
         username=user.username,
-        verification_url=build_verification_url(settings.APP_BASE_URL, token.raw),
+        verification_url=build_verification_url(base_url, token.raw),
         ttl_hours=settings.EMAIL_VERIFICATION_TTL_HOURS,
-        app_base_url=settings.APP_BASE_URL,
+        app_base_url=base_url,
         from_name=settings.EMAIL_FROM_NAME,
     )
 
@@ -96,6 +98,7 @@ async def resend_verification(
     email: str,
     settings: Settings,
     email_sender: EmailPort,
+    app: str | None = None,
 ) -> None:
     """Send a fresh link if an eligible account exists — and say nothing either way.
 
@@ -116,6 +119,7 @@ async def resend_verification(
             settings=settings,
             email_sender=email_sender,
             respect_cooldown=True,
+            app=app,
         )
 
 

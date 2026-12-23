@@ -52,6 +52,7 @@ async def issue_and_send_password_reset_email(
     settings: Settings,
     email_sender: EmailPort,
     respect_cooldown: bool = True,
+    app: str | None = None,
 ) -> bool:
     """Mint a reset token and email it. Returns True when handed off.
 
@@ -70,12 +71,13 @@ async def issue_and_send_password_reset_email(
     user.password_reset_expires_at = token.expires_at
     await db.commit()
 
+    base_url = settings.app_base_url_for(app)
     message = build_password_reset_email(
         to=user.email,
         username=user.username,
-        reset_url=build_password_reset_url(settings.APP_BASE_URL, token.raw),
+        reset_url=build_password_reset_url(base_url, token.raw),
         ttl_minutes=settings.PASSWORD_RESET_TTL_MINUTES,
-        app_base_url=settings.APP_BASE_URL,
+        app_base_url=base_url,
         from_name=settings.EMAIL_FROM_NAME,
     )
 
@@ -96,6 +98,7 @@ async def request_password_reset(
     email: str,
     settings: Settings,
     email_sender: EmailPort,
+    app: str | None = None,
 ) -> None:
     """Email a reset link if an eligible account exists — and say nothing else.
 
@@ -116,6 +119,7 @@ async def request_password_reset(
             settings=settings,
             email_sender=email_sender,
             respect_cooldown=True,
+            app=app,
         )
 
 

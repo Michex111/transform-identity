@@ -10,6 +10,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from transform_identity.adapters.email import get_email_sender
 from transform_identity.adapters.sms import get_sms_sender
+from transform_identity.config import Settings, get_settings
 from transform_identity.main import app
 from transform_identity.models import UserModel
 
@@ -315,3 +316,37 @@ async def test_phone_rejects_invalid_number(client: AsyncClient):
     )
     assert response.status_code == 400
     assert response.json()["detail"]["code"] == "INVALID_PHONE_NUMBER"
+
+
+@pytest.mark.anyio
+async def test_email_links_open_the_app_that_asked_and_nothing_else(
+    client: AsyncClient, email_sender: RecordingEmailSender, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(get_settings(), "APP_LINK_URLS", {"deploy": "https://deploy.test"})
+
+    async def ask(path: str, email: str, app: str) -> str:
+        response = await client.post(path, json={"email": email, "app": app})
+        assert response.status_code == 202, response.text
+        return email_sender.messages[-1].text
+
+    response = await client.post(
+        "/api/users/register",
+        json={"username": "ada", "email": "ada@example.com", "password": PASSWORD, "app": "deploy"},
+    )
+    assert response.status_code == 201, response.text
+    assert "https://deploy.test/verify-email?token=" in email_sender.messages[-1].text
+
+    reset = await ask("/api/users/forgot-password", "ada@example.com", "deploy")
+    assert "https://deploy.test/reset-password?token=" in reset
+
+    await _register(client, "bob")
+    other = await ask("/api/users/forgot-password", "bob@example.com", "https://evil.test")
+    assert f"{get_settings().APP_BASE_URL}/reset-password" in other
+    assert "evil.test" not in other
+
+
+def test_the_session_cookie_keeps_its_host_prefix_only_over_https() -> None:
+    https = Settings(IDENTITY_ISSUER="https://id.test")
+    http = Settings(IDENTITY_ISSUER="http://localhost:8100")
+    assert https.SESSION_COOKIE_NAME == "__Host-identity_session"
+    assert http.SESSION_COOKIE_NAME == "identity_session"
